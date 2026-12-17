@@ -1,0 +1,10 @@
+# Exact versions: the saved models (joblib / pickle) must be reloaded by the same library versions.
+numpy==2.5.3
+pandas==3.0.5
+scikit-learn==1.9.1
+xgboost==3.4.1
+river==0.27.0
+joblib==1.6.0
+requests==2.34.2
+rapidfuzz==4.0.0
+anthropic==2.22.0

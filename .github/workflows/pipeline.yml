@@ -1,0 +1,83 @@
+name: Sport Analysis pipeline
+
+on:
+  schedule:
+    - cron: "0 * * * *"      # every hour on the hour (23:00 UTC = 12:00 AM WAT daily baseline run)
+    - cron: "30 3 * * 1"     # weekly full XGBoost retrain (Monday 04:30 WAT)
+  workflow_dispatch:
+    inputs:
+      retrain:
+        description: "Retrain the XGBoost model now"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write            # commit model states back to the repository
+
+concurrency:
+  group: sport-analysis      # never run two at once
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      TZ: Africa/Lagos
+      API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+      SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_MODEL: claude-sonnet-5-5
+      DROP_THRESHOLD_PCT: "5"
+      TOP_N_INSIGHTS: "10"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install packages
+        run: pip install -r requirements.txt
+
+      - name: Restore downloaded statistics (football-data / ClubElo)
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: stats-${{ github.run_id }}
+          restore-keys: stats-
+
+      - name: Train model (first run, weekly, or when requested)
+        if: github.event.schedule == '30 3 * * 1' || inputs.retrain == true || hashFiles('models/trained_model.joblib') == ''
+        run: python cloud_train.py --seasons 6
+
+      - name: Hourly odds, learning and AI insights
+        run: python hourly_runner.py
+
+      - name: Commit model states and data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add models data
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+          else
+            git commit -q -m "update: $(TZ=Africa/Lagos date '+%Y-%m-%d %H:%M') WAT"
+            for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 10; done
+          fi
+
+      - name: Upload to Whogohost (FTP, port 21)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: 21
+          protocol: ftps          # encrypted FTP on port 21; change to "ftp" only if your host does not support it
+          security: loose         # accepts the shared-hosting certificate
+          local-dir: ./deploy/
+          server-dir: ${{ secrets.FTP_REMOTE_DIR }}
