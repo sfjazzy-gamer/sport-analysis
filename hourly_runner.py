@@ -904,11 +904,13 @@ def main() -> int:
     if (ROOT / "index.html").exists():
         (DEPLOY / "index.html").write_text((ROOT / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
     (DEPLOY / ".htaccess").write_text(
-        "# Always serve fresh data (Whogohost LiteSpeed cache)\n"
-        "<IfModule LiteSpeed>\n  CacheDisable public /\n</IfModule>\n"
-        "<FilesMatch \"\\.(json)$\">\n  <IfModule mod_headers.c>\n"
-        "    Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n  </IfModule>\n</FilesMatch>\n"
-        "Options -Indexes\n", encoding="utf-8")
+        "# Serve fresh data files (no caching)\n"
+        "DirectoryIndex index.html\n"
+        "<IfModule mod_headers.c>\n"
+        "  <FilesMatch \"\\.json$\">\n"
+        "    Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n"
+        "  </FilesMatch>\n"
+        "</IfModule>\n", encoding="utf-8")
     log.info("Done: %d fixtures (%d with model, %d dropping)", meta["fixtures"], meta["with_model"], meta["dropping"])
     return 0
 
