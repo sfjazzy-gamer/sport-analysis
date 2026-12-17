@@ -1,33 +1,33 @@
 {
  "sportybet": {
   "name": "SportyBet",
-  "last_attempt": "2026-12-17 23:57 WAT",
-  "status": "error",
-  "message": "SportyBet answered bizCode 19411",
-  "last_success": "2026-12-17 23:53 WAT",
-  "total": 583,
-  "new": 583,
-  "dropping": 0
+  "last_attempt": "2026-12-18 00:20 WAT",
+  "status": "ok",
+  "message": "",
+  "last_success": "2026-12-18 00:20 WAT",
+  "total": 910,
+  "new": 327,
+  "dropping": 3
  },
  "bet9ja": {
   "name": "Bet9ja",
-  "last_attempt": "2026-12-17 23:57 WAT",
+  "last_attempt": "2026-12-18 00:20 WAT",
   "status": "error",
   "message": "Bet9ja league list HTTP 403"
  },
  "betking": {
   "name": "BetKing",
-  "last_attempt": "2026-12-17 23:57 WAT",
+  "last_attempt": "2026-12-18 00:20 WAT",
   "status": "ok",
   "message": "",
-  "last_success": "2026-12-17 23:57 WAT",
-  "total": 60,
-  "new": 0,
+  "last_success": "2026-12-18 00:20 WAT",
+  "total": 81,
+  "new": 21,
   "dropping": 0
  },
  "betano": {
   "name": "Betano",
-  "last_attempt": "2026-12-17 23:57 WAT",
+  "last_attempt": "2026-12-18 00:20 WAT",
   "status": "error",
   "message": "Betano (experimental): HTTP no answer"
  }
