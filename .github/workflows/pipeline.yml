@@ -70,6 +70,14 @@ jobs:
             for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 10; done
           fi
 
+      - name: Prepare FTP folder (adds the ending / if missing)
+        env:
+          RAW_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          d="$(echo "$RAW_DIR" | xargs)"
+          d="${d#/}"; d="${d%/}/"
+          echo "FTP_DIR=$d" >> "$GITHUB_ENV"
+
       - name: Upload to Whogohost (FTP, port 21)
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
@@ -80,4 +88,4 @@ jobs:
           protocol: ftps          # encrypted FTP on port 21; change to "ftp" only if your host does not support it
           security: loose         # accepts the shared-hosting certificate
           local-dir: ./deploy/
-          server-dir: ${{ secrets.FTP_REMOTE_DIR }}
+          server-dir: ${{ env.FTP_DIR }}

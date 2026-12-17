@@ -235,7 +235,7 @@ def fetch_clubelo(max_age_hours: float = 20) -> dict:
     if cached and time.time() - cached.get("_ts", 0) < max_age_hours * 3600:
         return cached
     day = now_utc().strftime("%Y-%m-%d")
-    r = http_get(f"http://api.clubelo.com/{day}", timeout=40, retries=1)
+    r = http_get(f"http://api.clubelo.com/{day}", timeout=12, retries=0)
     if r is None or r.status_code != 200 or "Club" not in r.text[:200]:
         log.warning("ClubElo not reachable - keeping previous ratings (%d clubs)", len(cached) - 1 if cached else 0)
         return cached or {}
