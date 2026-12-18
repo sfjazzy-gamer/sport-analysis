@@ -43,7 +43,7 @@ header{background:linear-gradient(135deg,#0F5257,#0a3a3e);color:#fff;padding:16p
 .books{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chip{font-size:12px;border-radius:999px;padding:3px 10px;background:rgba(255,255,255,.12);color:#fff}
 .chip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:#9aa;vertical-align:1px}
-.chip.ok i{background:#4ade80}.chip.error i{background:#f87171}.chip.stale i{background:#fbbf24}
+.chip.ok i{background:#4ade80}.chip.error i{background:#f87171}.chip.lastgood i{background:#fbbf24}
 .bnote{flex-basis:100%;width:100%;font-size:11.5px;opacity:.8;margin-top:6px;line-height:1.4}
 
 /* ---------- Navigation ---------- */
@@ -305,7 +305,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     var st = m.book_status || {};
     $("bookChips").innerHTML = BOOKS.map(function (k) {
       var s = st[k] || {};
-      var cls = s.status === "error" && s.total ? "stale" : (s.status || "");
+      var cls = s.status === "error" && s.total ? "lastgood" : (s.status || "");
       return '<span class="chip ' + cls + '" title="' + esc(s.message || s.last_success || "") + '"><i></i>' + NAMES[k] + (s.total != null ? " · " + s.total : "") + "</span>";
     }).join("") + '<span class="chip">' + (m.fixtures || 0) + " fixtures · " + (m.dropping || 0) + " dropping</span>" +
       '<div class="bnote">🟢 read this hour · 🟡 site refused this hour, showing its last odds' + ' · 🔴 not available yet' +
