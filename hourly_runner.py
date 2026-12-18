@@ -1355,7 +1355,7 @@ def main() -> int:
         "  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n"
         "</FilesMatch>\n"
         "<IfModule mod_headers.c>\n"
-        "  <FilesMatch \"\\.json$\">\n"
+        "  <FilesMatch \"\\.(json|html)$\">\n"
         "    Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n"
         "  </FilesMatch>\n"
         "</IfModule>\n", encoding="utf-8")

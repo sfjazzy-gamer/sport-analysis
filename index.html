@@ -190,7 +190,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 14px 30p
 <main class="wrap">
   <nav class="views" aria-label="Sections"><div class="tabs" id="views">
     <button class="tab" data-v="matches" aria-selected="true">Matches</button>
-    <button class="tab" data-v="picks" aria-selected="false">★ Recommended</button>
+    <button class="tab" data-v="picks" aria-selected="false">★ Today's Picks</button>
     <button class="tab" data-v="tickets" aria-selected="false">Tickets</button>
     <button class="tab" data-v="live" aria-selected="false">● Live</button>
     <button class="tab" data-v="check" aria-selected="false">Check my ticket</button>
@@ -525,26 +525,24 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     return h + "</div>";
   }
 
-  var RC = { day: null, min: 0.7, high: false, brief: false }, TODAY, TMRW;
+  var RC = { min: 0.7, high: false, brief: false }, TODAY, TMRW;
   function picksView() {
     TODAY = new Date().toLocaleDateString("en-CA", { timeZone: TZ }); TMRW = new Date(Date.now() + 864e5).toLocaleDateString("en-CA", { timeZone: TZ });
     var all = (D.tix || {}).recommended || [], now = Date.now() / 1000;
     all = all.filter(function (r) { return r.kickoff > now; });
-    var days = []; all.forEach(function (r) { var d = r.kickoff_wat.slice(0, 10); if (days.indexOf(d) < 0) days.push(d); });
-    days.sort();
-    if (!RC.day || days.indexOf(RC.day) < 0) RC.day = days[0] || null;
-    var h = '<div class="controls"><div class="tabs" id="rcDays">' + days.map(function (d) {
-      var n = all.filter(function (r) { return r.kickoff_wat.slice(0, 10) === d && r.prob >= RC.min; }).length;
-      return '<button class="tab" data-d="' + d + '" aria-selected="' + (d === RC.day) + '">' + (d === TODAY ? "Today · " : d === TMRW ? "Tomorrow · " : "") + dl(d, { weekday: "short", day: "numeric", month: "short" }) + '<span class="c">' + n + "</span></button>";
-    }).join("") + '</div><div class="tabs" id="rcType">' +
+    // one day only: today's remaining games; once today's are all under way, tomorrow's
+    var day = all.some(function (r) { return r.kickoff_wat.slice(0, 10) === TODAY; }) ? TODAY : TMRW;
+    var label = day === TODAY ? "today" : "tomorrow";
+    var h = '<div class="controls"><div class="tabs" id="rcType">' +
       [[0.7, "70%+ chance"], [0.8, "80%+"], [0.9, "90%+"]].map(function (t) { return '<button class="tab" data-t="' + t[0] + '" aria-selected="' + (RC.min === t[0]) + '">' + t[1] + "</button>"; }).join("") +
       '<button class="tab" data-h="1" aria-selected="' + RC.high + '">High confidence only</button></div>' +
-      '<div class="sum">Games where the AI rates one outcome as <b>very likely</b>, highest chance first. Only prices that are fair for that chance are listed (no 1.05 odds). Even 80% picks lose about 1 time in 5 – combine a few, not many. Tap + to add a game to <b>Check my ticket</b>.</div></div>';
-    var list = all.filter(function (r) { return r.kickoff_wat.slice(0, 10) === RC.day && r.prob >= RC.min && (!RC.high || r.confidence === "high"); });
-    if (RC.day === days[0]) h += '<button class="drawer-btn" id="rcBrief">' + (RC.brief ? "Hide" : "Show") + " the AI's daily briefing " + (RC.brief ? "▴" : "▾") + "</button>" + (RC.brief ? briefingHtml() : "");
+      '<div class="sum">Recommended games for <b>' + label + " (" + dl(day, { weekday: "long", day: "numeric", month: "long" }) + ")</b>: outcomes the AI rates as <b>very likely</b>, highest chance first. " +
+      "Even 80% picks lose about 1 time in 5 – combine a few, not many. Tap + to add a game to <b>Check my ticket</b>. A new list starts every day.</div></div>";
+    var list = all.filter(function (r) { return r.kickoff_wat.slice(0, 10) === day && r.prob >= RC.min && (!RC.high || r.confidence === "high"); });
     list.sort(function (a, b) { return b.prob - a.prob; });
-    h += '<h2 class="day">Recommended for ' + (RC.day === TODAY ? "today" : RC.day === TMRW ? "tomorrow" : dl(RC.day, { weekday: "long" })) + " · " + list.length + " games</h2>";
-    if (!list.length) h += '<div class="empty">No recommended games for this day and filter.</div>';
+    if (day === TODAY) h += '<button class="drawer-btn" id="rcBrief">' + (RC.brief ? "Hide" : "Show") + " the AI's daily briefing " + (RC.brief ? "▴" : "▾") + "</button>" + (RC.brief ? briefingHtml() : "");
+    h += '<h2 class="day">' + (day === TODAY ? "Today's" : "Tomorrow's") + " recommended games · " + list.length + "</h2>";
+    if (!list.length) h += '<div class="empty">No games ' + label + " reach this chance level. Try 70%+.</div>";
     h += list.map(recCard).join("");
     $("v-picks").innerHTML = h;
   }
@@ -560,9 +558,8 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       '<button class="drawer-btn" data-add="' + esc(x.fixture_id) + '|' + esc(x.market) + '|' + esc(x.match) + '|' + esc(x.label) + '" style="margin-top:6px;padding:4px 10px">+ Add</button></div></div></article>';
   }
   $("v-picks").addEventListener("click", function (e) {
-    var d = e.target.closest("[data-d]"), t = e.target.closest("[data-t]"), hh = e.target.closest("[data-h]"), a = e.target.closest("[data-add]");
-    if (d) { RC.day = d.getAttribute("data-d"); picksView(); }
-    else if (t) { RC.min = +t.getAttribute("data-t"); picksView(); }
+    var t = e.target.closest("[data-t]"), hh = e.target.closest("[data-h]"), a = e.target.closest("[data-add]");
+    if (t) { RC.min = +t.getAttribute("data-t"); picksView(); }
     else if (hh) { RC.high = !RC.high; picksView(); }
     else if (e.target.id === "rcBrief") { RC.brief = !RC.brief; picksView(); }
     else if (a) {
