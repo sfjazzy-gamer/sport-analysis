@@ -590,9 +590,17 @@ def api_football(path: str, params: dict) -> list | None:
     return j.get("response", [])
 
 
+def apif_date_ok(date: str) -> bool:
+    """The free API-Football plan only answers for yesterday, today and tomorrow."""
+    today = now_utc().date()
+    return (today - timedelta(days=1)).isoformat() <= date <= (today + timedelta(days=1)).isoformat()
+
+
 def apif_fixtures(date: str, max_age_h: float) -> list:
     cache = read_json(APIF_FILE, {}) or {}
     ent = cache.get(date)
+    if not apif_date_ok(date):
+        return ent["items"] if ent else []
     if ent and time.time() - ent["ts"] < max_age_h * 3600:
         return ent["items"]
     resp = api_football("fixtures", {"date": date, "timezone": "Africa/Lagos"})
@@ -736,8 +744,8 @@ def apif_injuries(date: str) -> list:
     """All injured / suspended players for one day (one API call per day, refreshed every 6 hours)."""
     cache = read_json(INJ_FILE, {}) or {}
     ent = cache.get(date)
-    if ent and time.time() - ent["ts"] < 6 * 3600:
-        return ent["items"]
+    if (ent and time.time() - ent["ts"] < 6 * 3600) or not apif_date_ok(date):
+        return ent["items"] if ent else []
     resp = api_football("injuries", {"date": date, "timezone": "Africa/Lagos"})
     if resp is None:
         return ent["items"] if ent else []
