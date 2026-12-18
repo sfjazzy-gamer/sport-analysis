@@ -1,32 +1,55 @@
 {
  "baseline": {
-  "trained_at": "2026-12-17T22:53+00:00",
-  "training_rows": 67878,
-  "leagues": 37,
-  "holdout_rows": 8146,
+  "trained_at": "2026-12-18T09:02+00:00",
+  "training_rows": 68294,
+  "leagues": 86,
+  "holdout_rows": 8196,
   "holdout": {
    "1x2": {
     "accuracy": 0.51,
-    "log_loss": 1.003,
-    "brier": 0.599,
-    "market_accuracy": 0.513,
-    "market_brier": 0.596,
-    "model_brier_same_rows": 0.599
+    "log_loss": 0.999,
+    "brier": 0.597,
+    "market_accuracy": 0.514,
+    "market_brier": 0.595,
+    "model_brier_same_rows": 0.596,
+    "model_accuracy_same_rows": 0.511
    },
    "o25": {
-    "accuracy": 0.582,
-    "log_loss": 0.673,
-    "brier": 0.24,
-    "base_rate": 0.555
+    "accuracy": 0.591,
+    "log_loss": 0.67,
+    "brier": 0.239,
+    "base_rate": 0.56,
+    "market_brier": 0.239,
+    "model_brier_same_rows": 0.239
    },
    "btts": {
-    "accuracy": 0.566,
-    "log_loss": 0.68,
-    "brier": 0.244,
-    "base_rate": 0.568
-   }
+    "accuracy": 0.567,
+    "log_loss": 0.679,
+    "brier": 0.243,
+    "base_rate": 0.57
+   },
+   "ab_test": {
+    "v1": {
+     "1x2": 0.5998,
+     "o25": 0.2436,
+     "btts": 0.2496
+    },
+    "v2": {
+     "1x2": 0.5989,
+     "o25": 0.2434,
+     "btts": 0.2495
+    }
+   },
+   "feature_set": "v2",
+   "goal_weights": {
+    "1x2": 0.5,
+    "o25": 0.75,
+    "btts": 1.0
+   },
+   "rho": -0.06,
+   "extra_league_rows": 417
   },
-  "train_seconds": 119
+  "train_seconds": 150
  },
  "live": {
   "last_50": {
@@ -70,5 +93,5 @@
   "daily": []
  },
  "online_weight": 0.0,
- "updated_wat": "2026-12-18 09:37 WAT"
+ "updated_wat": "2026-12-18 10:02 WAT"
 }
