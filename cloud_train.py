@@ -28,7 +28,7 @@ from xgboost import XGBClassifier
 from scipy.stats import poisson
 from xgboost import XGBRegressor
 
-from sa_core import (DATA, DEPLOY, FEATURES, FEATURES_V2, MODELS, OnlineLearner, build_training_frame,
+from sa_core import (DATA, DEPLOY, FEATURES, FEATURES_V2, FEATURES_V3, MODELS, OnlineLearner, build_training_frame,
                      clean_num, download_football_data, log, now_utc, read_json, to_online, write_json)
 from sa_espn import combined_history, update_history
 from sa_pitch import attach_xg, update_history as pitch_history
@@ -47,16 +47,31 @@ def brier_bin(y: np.ndarray, p: np.ndarray) -> float:
     return float(np.mean((p - y) ** 2))
 
 
-def make_xgb(n_classes: int) -> XGBClassifier:
-    common = dict(n_estimators=350, max_depth=4, learning_rate=0.035, subsample=0.85, colsample_bytree=0.8,
-                  min_child_weight=5, reg_lambda=2.0, tree_method="hist", n_jobs=2, random_state=42)
+PARAMS = {
+    "base": dict(n_estimators=350, max_depth=4, learning_rate=0.035, min_child_weight=5, reg_lambda=2.0),
+    "deeper": dict(n_estimators=500, max_depth=5, learning_rate=0.025, min_child_weight=12, reg_lambda=4.0),
+    "shallow": dict(n_estimators=600, max_depth=3, learning_rate=0.04, min_child_weight=8, reg_lambda=2.0),
+}
+
+
+def make_xgb(n_classes: int, params: dict | None = None) -> XGBClassifier:
+    common = dict(subsample=0.85, colsample_bytree=0.8, tree_method="hist", n_jobs=2, random_state=42)
+    common.update(params or PARAMS["base"])
     if n_classes > 2:
         return XGBClassifier(objective="multi:softprob", num_class=n_classes, eval_metric="mlogloss", **common)
     return XGBClassifier(objective="binary:logistic", eval_metric="logloss", **common)
 
 
-def calibrated(n_classes: int) -> CalibratedClassifierCV:
-    return CalibratedClassifierCV(estimator=make_xgb(n_classes), method="isotonic", cv=3)
+def calibrated(n_classes: int, params: dict | None = None) -> CalibratedClassifierCV:
+    return CalibratedClassifierCV(estimator=make_xgb(n_classes, params), method="isotonic", cv=3)
+
+
+def decay_weights(dates: pd.Series, half_life_days: float | None) -> np.ndarray | None:
+    """Recent matches count more: a match half_life_days old counts half as much as yesterday's."""
+    if not half_life_days:
+        return None
+    age = (dates.max() - dates).dt.days.to_numpy(dtype=float)
+    return 0.5 ** (age / half_life_days)
 
 
 MAXG = 10
@@ -102,13 +117,16 @@ def fit_rho(lh, la, hg, ag) -> float:
     return round(best, 3)
 
 
-def evaluate(frame: pd.DataFrame, feats: list, cut: int) -> dict:
-    """Hold-out scores for one feature set (classifiers only)."""
+def evaluate(frame: pd.DataFrame, feats: list, cut: int, params: dict | None = None, half_life=None) -> dict:
+    """Hold-out predictions for one configuration (classifiers only)."""
     X = frame[feats].astype("float64")
+    w = decay_weights(frame["date"].iloc[:cut], half_life)
     res = {}
     for name, col, ncls in (("1x2", "y_1x2", 3), ("o25", "y_o25", 2), ("btts", "y_btts", 2)):
         y = frame[col].to_numpy()
-        p = calibrated(ncls).fit(X.iloc[:cut], y[:cut]).predict_proba(X.iloc[cut:])
+        m = calibrated(ncls, params)
+        m.fit(X.iloc[:cut], y[:cut], sample_weight=w) if w is not None else m.fit(X.iloc[:cut], y[:cut])
+        p = m.predict_proba(X.iloc[cut:])
         res[name] = p if ncls == 3 else p[:, 1]
     return res
 
@@ -141,25 +159,42 @@ def main() -> int:
     y1, yo, yb = (te[c].to_numpy() for c in ("y_1x2", "y_o25", "y_btts"))
     fd_rows = ~te["code"].astype(str).str.startswith("espn:").to_numpy()
 
-    # ---- A/B: original features vs + shot-based xG and Over 2.5 market price ----
-    scores, preds = {}, {}
-    for tag, feats in (("v1", FEATURES), ("v2", FEATURES_V2)):
-        pr = evaluate(frame, feats, cut)
+    # ---- A/B tests: every change must beat the current version on matches the model has not seen ----
+    scores, preds, configs = {}, {}, {}
+
+    def trial(tag, feats_, params_name="base", half_life=None):
+        pr = evaluate(frame, feats_, cut, PARAMS[params_name], half_life)
         preds[tag] = pr
+        configs[tag] = {"features": feats_, "params": params_name, "half_life": half_life}
         scores[tag] = {"1x2": brier_multi(y1, pr["1x2"]), "o25": brier_bin(yo, pr["o25"]), "btts": brier_bin(yb, pr["btts"])}
-        log.info("Hold-out Brier %s: %s", tag, {k: round(v, 4) for k, v in scores[tag].items()})
-    total = {t: sum(v.values()) for t, v in scores.items()}
-    use = "v2" if total["v2"] <= total["v1"] else "v1"
-    feats = FEATURES_V2 if use == "v2" else FEATURES
-    log.info("Feature set chosen: %s", use)
+        log.info("Hold-out Brier %-14s %s (total %.4f)", tag, {k: round(v, 4) for k, v in scores[tag].items()},
+                 sum(scores[tag].values()))
+        return sum(scores[tag].values())
+
+    def best_tag():
+        return min(scores, key=lambda t: sum(scores[t].values()))
+
+    trial("v2", FEATURES_V2)                                  # current version
+    trial("v3_leagues", FEATURES_V3)                          # + how each competition behaves
+    f_best = configs[best_tag()]["features"]
+    for hl in (365, 730):                                     # + recent matches count more
+        trial(f"decay{hl}", f_best, "base", hl)
+    hl_best = configs[best_tag()]["half_life"]
+    for pn in ("deeper", "shallow"):                          # + model settings
+        trial(f"params_{pn}", f_best, pn, hl_best)
+    use = best_tag()
+    cfg = configs[use]
+    feats = cfg["features"]
+    log.info("Configuration chosen: %s (features %d, settings %s, half-life %s)", use, len(feats), cfg["params"], cfg["half_life"])
     X = frame[feats].astype("float64")
     medians = {k: float(v) if not np.isnan(v) else 0.0 for k, v in X.median().items()}
     Xtr, Xte = X.iloc[:cut], X.iloc[cut:]
     cls = preds[use]
 
     # ---- goals model: expected home / away goals (Poisson + Dixon-Coles) ----
-    gh = make_goals().fit(Xtr, frame["hg"].iloc[:cut].clip(upper=MAXG))
-    ga = make_goals().fit(Xtr, frame["ag"].iloc[:cut].clip(upper=MAXG))
+    wtr = decay_weights(frame["date"].iloc[:cut], cfg["half_life"])
+    gh = make_goals().fit(Xtr, frame["hg"].iloc[:cut].clip(upper=MAXG), sample_weight=wtr)
+    ga = make_goals().fit(Xtr, frame["ag"].iloc[:cut].clip(upper=MAXG), sample_weight=wtr)
     sample = frame.iloc[:cut].tail(6000)
     rho = fit_rho(gh.predict(X.loc[sample.index]), ga.predict(X.loc[sample.index]), sample["hg"], sample["ag"])
     gp = goal_probs(gh.predict(Xte), ga.predict(Xte), rho)
@@ -181,6 +216,8 @@ def main() -> int:
         return p1, po, pb
     p1, po, pb = final_probs()
     mkt = Xte[["mkt_p1", "mkt_px", "mkt_p2"]].to_numpy()
+    cl = te[["close_p1", "close_px", "close_p2"]].to_numpy(dtype=float) if "close_p1" in te else np.full((len(te), 3), np.nan)
+    okc = ~np.isnan(cl).any(axis=1)
     ok = ~np.isnan(mkt).any(axis=1)
     mo = Xte["mkt_o25"].to_numpy() if "mkt_o25" in Xte else np.full(len(Xte), np.nan)
     oko = ~np.isnan(mo)
@@ -190,7 +227,11 @@ def main() -> int:
                 "market_accuracy": clean_num(accuracy_score(y1[ok], mkt[ok].argmax(1))) if ok.any() else None,
                 "market_brier": clean_num(brier_multi(y1[ok], mkt[ok])) if ok.any() else None,
                 "model_brier_same_rows": clean_num(brier_multi(y1[ok], p1[ok])) if ok.any() else None,
-                "model_accuracy_same_rows": clean_num(accuracy_score(y1[ok], p1[ok].argmax(1))) if ok.any() else None},
+                "model_accuracy_same_rows": clean_num(accuracy_score(y1[ok], p1[ok].argmax(1))) if ok.any() else None,
+                # the toughest benchmark: Pinnacle's closing prices (sharpest bookmaker, last price before kickoff)
+                "sharp_close_brier": clean_num(brier_multi(y1[okc], cl[okc])) if okc.any() else None,
+                "model_brier_vs_sharp_rows": clean_num(brier_multi(y1[okc], p1[okc])) if okc.any() else None,
+                "sharp_close_rows": int(okc.sum())},
         "o25": {"accuracy": clean_num(accuracy_score(yo, (po >= 0.5).astype(int))), "log_loss": clean_num(log_loss(yo, po, labels=[0, 1])),
                 "brier": clean_num(brier_bin(yo, po)), "base_rate": clean_num(yo.mean()),
                 "market_brier": clean_num(brier_bin(yo[oko], mo[oko])) if oko.any() else None,
@@ -198,18 +239,21 @@ def main() -> int:
         "btts": {"accuracy": clean_num(accuracy_score(yb, (pb >= 0.5).astype(int))), "log_loss": clean_num(log_loss(yb, pb, labels=[0, 1])),
                  "brier": clean_num(brier_bin(yb, pb)), "base_rate": clean_num(yb.mean())},
         "ab_test": {t: {k: round(v, 4) for k, v in sc.items()} for t, sc in scores.items()},
-        "feature_set": use, "goal_weights": weights, "rho": rho,
+        "feature_set": use, "config": {"params": cfg["params"], "half_life": cfg["half_life"], "n_features": len(feats)}, "goal_weights": weights, "rho": rho,
         "extra_league_rows": int((~fd_rows).sum()),
     }
     log.info("Hold-out final: %s", metrics)
 
     # Final models on all rows
     final = {}
+    wall = decay_weights(frame["date"], cfg["half_life"])
     for name, (col, ncls) in {"1x2": ("y_1x2", 3), "o25": ("y_o25", 2), "btts": ("y_btts", 2)}.items():
-        final[name] = calibrated(ncls).fit(X, frame[col].to_numpy())
-    goals = {"home": make_goals().fit(X, frame["hg"].clip(upper=MAXG)), "away": make_goals().fit(X, frame["ag"].clip(upper=MAXG)),
+        m = calibrated(ncls, PARAMS[cfg["params"]])
+        final[name] = m.fit(X, frame[col].to_numpy(), sample_weight=wall) if wall is not None else m.fit(X, frame[col].to_numpy())
+    goals = {"home": make_goals().fit(X, frame["hg"].clip(upper=MAXG), sample_weight=wall),
+             "away": make_goals().fit(X, frame["ag"].clip(upper=MAXG), sample_weight=wall),
              "rho": rho, "weights": weights}
-    joblib.dump({"models": final, "goals": goals, "features": feats, "medians": medians,
+    joblib.dump({"models": final, "goals": goals, "features": feats, "medians": medians, "config": cfg | {"tag": use},
                  "trained_at": now_utc().isoformat(timespec="minutes"), "rows": len(frame),
                  "holdout": metrics}, MODEL_FILE, compress=3)
     log.info("Saved %s", MODEL_FILE)

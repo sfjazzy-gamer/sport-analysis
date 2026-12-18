@@ -178,6 +178,9 @@ def parse_fd_csv(text: str, code: str) -> pd.DataFrame:
         "odds_h": _first(raw, ["AvgH", "BbAvH", "PSH", "B365H", "AvgCH", "PSCH", "B365CH"]),
         "odds_d": _first(raw, ["AvgD", "BbAvD", "PSD", "B365D", "AvgCD", "PSCD", "B365CD"]),
         "odds_a": _first(raw, ["AvgA", "BbAvA", "PSA", "B365A", "AvgCA", "PSCA", "B365CA"]),
+        "odds_ch": _first(raw, ["PSCH", "AvgCH", "B365CH"]),
+        "odds_cd": _first(raw, ["PSCD", "AvgCD", "B365CD"]),
+        "odds_ca": _first(raw, ["PSCA", "AvgCA", "B365CA"]),
         "odds_o25": _first(raw, ["Avg>2.5", "BbAv>2.5", "P>2.5", "B365>2.5", "AvgC>2.5", "PC>2.5"]),
         "odds_u25": _first(raw, ["Avg<2.5", "BbAv<2.5", "P<2.5", "B365<2.5", "AvgC<2.5", "PC<2.5"]),
     })
@@ -348,6 +351,8 @@ FEATURES = [
 ]
 # v2 additions: shot-based expected goals (for and against) and the bookmakers' Over 2.5 price
 FEATURES_V2 = FEATURES + ["h_xg10", "h_xga10", "a_xg10", "a_xga10", "h_xg_home5", "a_xg_away5", "xg_sum", "mkt_o25"]
+# v3: how each competition behaves (home advantage, draws, goals) - leagues differ a lot
+FEATURES_V3 = FEATURES_V2 + ["lg_hw", "lg_dr", "lg_goals"]
 
 
 def xg_estimate(shots, sot) -> float:
@@ -383,6 +388,7 @@ class FeatureBuilder:
         self.count: dict = defaultdict(int)
         self.last_seen: dict = {}
         self.pool_teams: dict = defaultdict(set)                    # country -> team names
+        self.league: dict = defaultdict(lambda: deque(maxlen=400))  # competition -> recent (result, goals)
 
     @staticmethod
     def _avg(seq, idx):
@@ -408,8 +414,18 @@ class FeatureBuilder:
             f"{prefix}_o25_10": self._avg(l10, 5), f"{prefix}_btts10": self._avg(l10, 6),
         }
 
-    def features(self, hkey, akey, odds=(np.nan, np.nan, np.nan), o25_odds=(np.nan, np.nan)) -> dict:
+    def league_block(self, code) -> dict:
+        """How this competition behaves: home-win rate, draw rate and goals per match (last 400 matches)."""
+        lg = self.league.get(code) if code is not None else None
+        if not lg or len(lg) < 40:
+            return {"lg_hw": np.nan, "lg_dr": np.nan, "lg_goals": np.nan}
+        n = len(lg)
+        return {"lg_hw": sum(1 for r, _ in lg if r == 0) / n, "lg_dr": sum(1 for r, _ in lg if r == 1) / n,
+                "lg_goals": sum(g for _, g in lg) / n}
+
+    def features(self, hkey, akey, odds=(np.nan, np.nan, np.nan), o25_odds=(np.nan, np.nan), code=None) -> dict:
         f = {"elo_home": self.elo[hkey], "elo_away": self.elo[akey]}
+        f.update(self.league_block(code))
         f["elo_diff"] = f["elo_home"] + ELO_HOME_ADV - f["elo_away"]
         f.update(self.team_block(hkey, "h", "home"))
         f.update(self.team_block(akey, "a", "away"))
@@ -431,8 +447,11 @@ class FeatureBuilder:
                        if not all(v is None or math.isnan(v) for v in parts) else np.nan)
         return f
 
-    def update(self, hkey, akey, hg, ag, hs=np.nan, as_=np.nan, hst=np.nan, ast=np.nan, date=None, xgh=np.nan, xga=np.nan):
+    def update(self, hkey, akey, hg, ag, hs=np.nan, as_=np.nan, hst=np.nan, ast=np.nan, date=None, xgh=np.nan, xga=np.nan,
+               code=None):
         hg, ag = int(hg), int(ag)
+        if code is not None:
+            self.league[code].append((0 if hg > ag else 1 if hg == ag else 2, hg + ag))
         # Elo with goal-difference multiplier
         exp_h = 1 / (1 + 10 ** (-(self.elo[hkey] + ELO_HOME_ADV - self.elo[akey]) / 400))
         res_h = 1.0 if hg > ag else 0.5 if hg == ag else 0.0
@@ -485,12 +504,16 @@ def build_training_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, FeatureBuilder
     rows = []
     for r in df.itertuples(index=False):
         hk, ak = team_key(r.country, r.home), team_key(r.country, r.away)
-        f = fb.features(hk, ak, (r.odds_h, r.odds_d, r.odds_a), (getattr(r, "odds_o25", np.nan), getattr(r, "odds_u25", np.nan)))
+        f = fb.features(hk, ak, (r.odds_h, r.odds_d, r.odds_a), (getattr(r, "odds_o25", np.nan), getattr(r, "odds_u25", np.nan)),
+                        code=r.code)
+        (c1, cx, c2), _ = devig(getattr(r, "odds_ch", np.nan), getattr(r, "odds_cd", np.nan), getattr(r, "odds_ca", np.nan))
+        f.update({"close_p1": c1, "close_px": cx, "close_p2": c2})
         f.update({"date": r.date, "code": r.code, "home": r.home, "away": r.away, "hg": r.hg, "ag": r.ag,
                   "y_1x2": 0 if r.hg > r.ag else 1 if r.hg == r.ag else 2,
                   "y_o25": int(r.hg + r.ag >= 3), "y_btts": int(r.hg > 0 and r.ag > 0)})
         rows.append(f)
-        fb.update(hk, ak, r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date, getattr(r, "xg_h", np.nan), getattr(r, "xg_a", np.nan))
+        fb.update(hk, ak, r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date, getattr(r, "xg_h", np.nan), getattr(r, "xg_a", np.nan),
+                  code=r.code)
     return pd.DataFrame(rows), fb
 
 
@@ -498,7 +521,7 @@ def build_state(df: pd.DataFrame) -> FeatureBuilder:
     fb = FeatureBuilder()
     for r in df.itertuples(index=False):
         fb.update(team_key(r.country, r.home), team_key(r.country, r.away), r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date,
-                  getattr(r, "xg_h", np.nan), getattr(r, "xg_a", np.nan))
+                  getattr(r, "xg_h", np.nan), getattr(r, "xg_a", np.nan), code=r.code)
     return fb
 
 

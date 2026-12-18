@@ -69,6 +69,7 @@ STATS_FILE = DATA / "model_stats.json"
 INSIGHTS_FILE = DATA / "insights_cache.json"
 NEWS_FILE = DATA / "news_cache.json"
 INJ_FILE = DATA / "injuries_cache.json"
+BW = {"1x2": 0.5, "o25": 0.5, "btts": 0.5}
 APIF_FILE = DATA / "api_football_cache.json"
 BUDGET_FILE = DATA / "api_budget.json"
 STATUS_FILE = DATA / "book_status.json"
@@ -1054,6 +1055,55 @@ def build_insights(fixtures: list, now: datetime) -> dict:
     return cache
 
 
+BLEND_FILE = DATA / "blend_weights.json"
+BLEND_MIN_MATCHES = 300
+
+
+def learn_blend_weights(history: dict) -> dict:
+    """How much to trust the AI versus the bookmakers, learned from the AI's own live results.
+    Starts at 50/50; once 300+ tracked matches have finished, the share that would have given the lowest error
+    is used (moved gradually, at most 0.1 per update, and never below 0.2 or above 0.8)."""
+    cur = read_json(BLEND_FILE, {}) or {}
+    w = {k: float(cur.get(k, 0.5)) for k in ("1x2", "o25", "btts")}
+    rows = []
+    for r in history.values():
+        if r.get("status") != "resolved" or not r.get("pred_json") or not r.get("market_json"):
+            continue
+        try:
+            pr = (json.loads(r["pred_json"]) or {}).get("blend")
+            mk = json.loads(r["market_json"]) or {}
+            gh, ga = int(r["goals_h"]), int(r["goals_a"])
+        except (ValueError, TypeError):
+            continue
+        if pr and mk.get("p1") is not None:
+            rows.append((pr, mk, gh, ga))
+    info = {"n": len(rows), "weights": w}
+    if len(rows) >= BLEND_MIN_MATCHES:
+        grid = [i / 10 for i in range(2, 9)]
+        for key in ("1x2", "o25", "btts"):
+            best, bb = None, None
+            for g in grid:
+                errs = []
+                for pr, mk, gh, ga in rows:
+                    if key == "1x2":
+                        y = [gh > ga, gh == ga, gh < ga]
+                        p = [g * pr[k] + (1 - g) * mk[k] for k in ("p1", "px", "p2")]
+                        errs.append(sum((pi - yi) ** 2 for pi, yi in zip(p, y)))
+                    else:
+                        if mk.get(key) is None:
+                            continue
+                        y = (gh + ga >= 3) if key == "o25" else (gh > 0 and ga > 0)
+                        errs.append((g * pr[key] + (1 - g) * mk[key] - y) ** 2)
+                if len(errs) >= BLEND_MIN_MATCHES and (bb is None or sum(errs) / len(errs) < bb):
+                    best, bb = g, sum(errs) / len(errs)
+            if best is not None:
+                w[key] = round(max(0.2, min(0.8, w[key] + max(-0.1, min(0.1, best - w[key])))), 2)
+        info["weights"] = w
+        log.info("Blend weights learned from %d live matches: %s", len(rows), w)
+    write_json(BLEND_FILE, info["weights"])
+    return w
+
+
 def write_live_base(fixtures: list, now: datetime) -> None:
     """Pre-match AI numbers for matches starting in the next 30 hours, kept until 4 hours after kickoff,
     so live.php on your hosting can follow them in play (the bookmaker lists drop a match once it starts)."""
@@ -1151,6 +1201,9 @@ def main() -> int:
         log.warning("Line-up check failed: %s", exc)
         lineups = {}
 
+    global BW
+    BW = learn_blend_weights(history)
+
     # which competition each club played in most recently (used to rescue near-miss names)
     team_comp, learned, n_rescued, unmatched = {}, load_learned(), 0, []
     if fb is not None and not fd.empty:
@@ -1217,7 +1270,7 @@ def main() -> int:
             unmatched.append(f"{fx['home']} vs {fx['away']} ({fx.get('country')} · {fx['league']})")
         if match:
             hk, ak = team_key(match["country"], match["home"]), team_key(match["country"], match["away"])
-            x = fb.features(hk, ak)
+            x = fb.features(hk, ak, code=team_comp.get((match["country"], match["home"])))
             x.update({"mkt_p1": mkt["p1"], "mkt_px": mkt["px"], "mkt_p2": mkt["p2"], "mkt_overround": over_sum / n,
                       "mkt_o25": mo25 if mo25 is not None else np.nan})
             preds = predict(bundle, online, x, w_online) if bundle else {}
@@ -1250,7 +1303,7 @@ def main() -> int:
                     "fixture_id": c["id"], "kickoff": c["kickoff"], "home": fx["home"], "away": fx["away"],
                     "league": fx["league"], "status": "pending",
                     "x_json": json.dumps(to_online(x, bundle["medians"])),
-                    "pred_json": json.dumps(preds), "market_json": json.dumps(mkt)}
+                    "pred_json": json.dumps(preds), "market_json": json.dumps(dict(mkt, o25=mo25, btts=mgg))}
         if not fx.get("model"):
             fx["model"] = None
             fx["model_source"] = "market-only"
@@ -1261,9 +1314,10 @@ def main() -> int:
         if fx["model"]:
             fx["market_goals"] = {"o25": clean_num(mo25, 4), "btts": clean_num(mgg, 4)}
             mdl = fx["model"]
-            fin = {k: 0.5 * mdl[k] + 0.5 * mkt[k] for k in ("p1", "px", "p2")}
-            fin["o25"] = 0.5 * mdl["o25"] + 0.5 * mo25 if mo25 is not None else mdl["o25"]
-            fin["btts"] = 0.5 * mdl["btts"] + 0.5 * mgg if mgg is not None else mdl["btts"]
+            w1, wo, wb = BW["1x2"], BW["o25"], BW["btts"]      # share given to the AI (rest = bookmakers)
+            fin = {k: w1 * mdl[k] + (1 - w1) * mkt[k] for k in ("p1", "px", "p2")}
+            fin["o25"] = wo * mdl["o25"] + (1 - wo) * mo25 if mo25 is not None else mdl["o25"]
+            fin["btts"] = wb * mdl["btts"] + (1 - wb) * mgg if mgg is not None else mdl["btts"]
             fx["model_only"] = mdl
             lu = lineups.get(c["id"])
             if lu:
@@ -1328,7 +1382,7 @@ def main() -> int:
 
     # ---- deploy files ----
     fixtures.sort(key=lambda f: f["kickoff"])
-    meta = {"last_updated_wat": fmt_wat(now) + " WAT", "last_updated_utc": now.isoformat(timespec="seconds"),
+    meta = {"last_updated_wat": fmt_wat(now) + " WAT", "last_updated_utc": now.isoformat(timespec="seconds"), "blend": BW,
             "window_dates": dates, "drop_threshold_pct": DROP_THRESHOLD, "books": BOOKS, "book_status": status,
             "fixtures": len(fixtures), "with_model": sum(1 for f in fixtures if f["model"]),
             "dropping": sum(1 for f in fixtures if f["has_drop"])}

@@ -436,7 +436,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       }).join("") + "</div>";
     if (m) {
       var mo = f.model_only || {};
-      h += '<div class="meta" style="margin-top:6px">AI final = 50% stats model + 50% bookmakers. Model alone: ' + pct(mo.p1) + " / " + pct(mo.px) + " / " + pct(mo.p2) +
+      h += '<div class="meta" style="margin-top:6px">AI final = ' + Math.round(((D.meta.blend || {})["1x2"] || 0.5) * 100) + "% stats model + " + Math.round((1 - ((D.meta.blend || {})["1x2"] || 0.5)) * 100) + "% bookmakers (learned from results). Model alone: " + + pct(mo.p1) + " / " + pct(mo.px) + " / " + pct(mo.p2) +
         " · O2.5 " + pct(mo.o25) + " · GG " + pct(mo.btts) + " | Bookmakers: " + pct(f.market.p1) + " / " + pct(f.market.px) + " / " + pct(f.market.p2) + "</div>";
     }
     if (f.goals) h += '<div class="meta" style="margin-top:4px"><b>AI expected goals:</b> ' + f.goals.xg_home + " – " + f.goals.xg_away +
