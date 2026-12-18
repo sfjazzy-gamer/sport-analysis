@@ -35,6 +35,7 @@ import pandas as pd
 
 from sa_espn import combined_history, frame_for_model, lineups_for, update_history
 from sa_pitch import attach_xg, update_history as pitch_history
+import sa_oddsapi
 from sa_core import LEARNED_FILE, load_learned, rescue_match
 from sa_core import (DATA, DEPLOY, FEATURES, MODELS, ROOT, UTC, WAT, OnlineLearner, build_state, clean_num, devig,
                      download_football_data, fetch_clubelo, http_get, is_special_side, log, match_fixture_to_teams,
@@ -1269,6 +1270,11 @@ def main() -> int:
 
     global BW
     BW = learn_blend_weights(history)
+    try:
+        sharp_events = sa_oddsapi.fetch()
+    except Exception as exc:
+        log.warning("Sharp prices unavailable: %s", exc)
+        sharp_events = []
 
     # which competition each club played in most recently (used to rescue near-miss names)
     team_comp, learned, n_rescued, unmatched = {}, load_learned(), 0, []
@@ -1381,7 +1387,17 @@ def main() -> int:
             fx["market_goals"] = {"o25": clean_num(mo25, 4), "btts": clean_num(mgg, 4)}
             mdl = fx["model"]
             w1, wo, wb = BW["1x2"], BW["o25"], BW["btts"]      # share given to the AI (rest = bookmakers)
-            fin = {k: w1 * mdl[k] + (1 - w1) * mkt[k] for k in ("p1", "px", "p2")}
+            # where a sharp bookmaker (Pinnacle / Betfair exchange) prices the match, its view replaces the
+            # average of the Nigerian bookmakers as the "market" half - it is the most accurate price available
+            sh = sa_oddsapi.match(sharp_events, fx["home"], fx["away"], fx["kickoff"]) if sharp_events else None
+            ref = mkt
+            if sh:
+                fx["sharp"] = {"book": sh["book"], "p1": round(sh["p1"], 4), "px": round(sh["px"], 4), "p2": round(sh["p2"], 4),
+                               "o25": round(sh["o25"], 4) if sh.get("o25") else None, "odds": sh["odds"]}
+                ref = {"p1": sh["p1"], "px": sh["px"], "p2": sh["p2"]}
+                if sh.get("o25"):
+                    mo25 = sh["o25"]
+            fin = {k: w1 * mdl[k] + (1 - w1) * ref[k] for k in ("p1", "px", "p2")}
             fin["o25"] = wo * mdl["o25"] + (1 - wo) * mo25 if mo25 is not None else mdl["o25"]
             fin["btts"] = wb * mdl["btts"] + (1 - wb) * mgg if mgg is not None else mdl["btts"]
             fx["model_only"] = mdl

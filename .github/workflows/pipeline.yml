@@ -30,6 +30,7 @@ jobs:
       CHAT_PASSWORD: ${{ secrets.CHAT_PASSWORD }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}     # free alternative to ANTHROPIC_API_KEY
       PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}         # free real xG + live match statistics
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}         # free sharp reference prices (Pinnacle / Betfair)
       # Budget mode (fits a $5 credit): cheap model, research twice a day, chat questions on demand
       ANTHROPIC_MODEL: claude-haiku-5-5
       CHAT_MODEL: claude-haiku-5-5

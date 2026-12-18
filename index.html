@@ -439,6 +439,8 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       h += '<div class="meta" style="margin-top:6px">AI final = ' + Math.round(((D.meta.blend || {})["1x2"] || 0.5) * 100) + "% stats model + " + Math.round((1 - ((D.meta.blend || {})["1x2"] || 0.5)) * 100) + "% bookmakers (learned from results). Model alone: " + + pct(mo.p1) + " / " + pct(mo.px) + " / " + pct(mo.p2) +
         " · O2.5 " + pct(mo.o25) + " · GG " + pct(mo.btts) + " | Bookmakers: " + pct(f.market.p1) + " / " + pct(f.market.px) + " / " + pct(f.market.p2) + "</div>";
     }
+    if (f.sharp) h += '<div class="meta" style="margin-top:4px"><b>Sharp price (' + esc(f.sharp.book) + '):</b> ' + (f.sharp.odds || []).map(odd).join(" / ") +
+      " → fair " + pct(f.sharp.p1) + " / " + pct(f.sharp.px) + " / " + pct(f.sharp.p2) + (f.sharp.o25 ? " · Over 2.5 " + pct(f.sharp.o25) : "") + " (used as the market view)</div>";
     if (f.goals) h += '<div class="meta" style="margin-top:4px"><b>AI expected goals:</b> ' + f.goals.xg_home + " – " + f.goals.xg_away +
       " · likely scores " + (f.goals.scores || []).map(function (x) { return esc(x.score) + " (" + pct(x.p) + ")"; }).join(", ") + "</div>";
     if (f.lineup_note) h += '<div class="meta" style="margin-top:4px;color:var(--amber)"><b>Line-up:</b> ' + esc(f.lineup_note) + " – chances adjusted.</div>";

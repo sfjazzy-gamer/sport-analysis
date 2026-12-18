@@ -203,7 +203,16 @@ def best_picks(fixtures: list, now: float, n: int = 10) -> list:
                      "best_odds": o, "book": b, "ev": round(ev, 4), "fair_odds": round(1 / p, 2),
                      "reason": "; ".join(why) or "model and market agree"})
     rows.sort(key=lambda r: (r["ev"] + 0.5 * r["prob"]), reverse=True)
-    return rows[:n]
+    # variety: at most 2 picks of the same market type (otherwise near-certain "Under 4.5" fills the list)
+    out, per = [], {}
+    for r in rows:
+        if per.get(r["market"], 0) >= 2:
+            continue
+        per[r["market"]] = per.get(r["market"], 0) + 1
+        out.append(r)
+        if len(out) >= n:
+            break
+    return out
 
 
 def recommended(fixtures: list, now: float) -> list:
