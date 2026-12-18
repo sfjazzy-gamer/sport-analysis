@@ -153,7 +153,14 @@ def fetch_sportybet() -> list:
             break
         j = r.json()
         if j.get("bizCode") != 10000:
-            raise RuntimeError(f"SportyBet answered bizCode {j.get('bizCode')}")
+            # 19411 = "too many requests for now": wait and ask again once before giving up
+            time.sleep(20)
+            r = http_get(f"{base}&pageNum={page}&_t={int(time.time() * 1000)}", headers=hdr)
+            j = r.json() if r is not None and r.status_code == 200 else {}
+            if j.get("bizCode") != 10000:
+                if page > 1 and out:
+                    break                     # keep the pages already read
+                raise RuntimeError(f"SportyBet answered bizCode {j.get('bizCode')}")
         total = total or j.get("data", {}).get("totalNum", 0)
         found = 0
         for t in j.get("data", {}).get("tournaments", []) or []:

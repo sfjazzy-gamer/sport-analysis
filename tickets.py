@@ -70,6 +70,28 @@ def book_odds(bk: dict, mk: str):
     return (bk.get("extra") or {}).get(mk)
 
 
+SUSPICIOUS_EDGE = 0.30        # a price 30 %+ above the AI's fair value is almost always an error, a trap or about to move
+OUTLIER_RATIO = 1.15          # one bookmaker paying 15 %+ more than the others for the same selection
+
+
+def suspicious(f: dict, mk: str, o: float, p: float) -> str | None:
+    """Prices that look too good to be true are left out of picks and tickets:
+    - far above what the selection is worth (often a mistake the bookmaker later voids, or a lure)
+    - far above every other bookmaker's price for the same selection
+    - far above the sharp (Pinnacle / Betfair) price where one is known."""
+    if p * o - 1 >= SUSPICIOUS_EDGE:
+        return "price far above its real chance - likely an error or a lure"
+    others = [book_odds(bk, mk) for bk in f["books"].values()]
+    others = sorted(x for x in others if x)
+    if len(others) >= 2 and o > others[-2] * OUTLIER_RATIO:
+        return "one bookmaker pays far more than the others"
+    sh = f.get("sharp") or {}
+    sp = {"1": sh.get("p1"), "x": sh.get("px"), "2": sh.get("p2")}.get(mk)
+    if sp and o * sp - 1 >= 0.20:
+        return "far above the sharp bookmaker's price"
+    return None
+
+
 def blocked_markets() -> set:
     """Markets the track record shows the AI is bad at (enough results, clear losses, prices drifting against it)."""
     perf = read_json(PERF_FILE, {}) or {}
@@ -92,6 +114,8 @@ def selections(fixtures: list, book: str, now: float, min_p: float) -> list:
                 continue
             p = pf(m)
             if p is None:
+                continue
+            if o and suspicious(f, mk, o, p):
                 continue
             if p < min_p:
                 continue
@@ -174,6 +198,8 @@ def best_picks(fixtures: list, now: float, n: int = 10) -> list:
             p = pf(m)
             if p is None:
                 continue
+            if o and suspicious(f, mk, o, p):
+                continue
             if p < 0.55 or o < 1.2:
                 continue
             opts.append((p * o - 1, p, mk, label, o, b))
@@ -234,6 +260,8 @@ def recommended(fixtures: list, now: float) -> list:
             b, o = max(prices.items(), key=lambda kv: kv[1])
             p = pf(m)
             if p is None:
+                continue
+            if o and suspicious(f, mk, o, p):
                 continue
             opts.append({"mk": mk, "label": label, "p": p, "o": o, "b": b, "ev": p * o - 1, "prices": prices})
         # only outcomes the AI rates as LIKELY (70%+), at a price that is not clearly worse than fair,
