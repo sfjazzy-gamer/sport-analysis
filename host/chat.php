@@ -8,6 +8,10 @@
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 @set_time_limit(150);
+@ignore_user_abort(true);
+$T0 = microtime(true);
+const BUDGET_S = 95;                      // always answer (or explain) within ~1.5 minutes
+function left(): float { global $T0; return BUDGET_S - (microtime(true) - $T0); }
 
 function out($arr, $code = 200) { http_response_code($code); echo json_encode($arr); exit; }
 
@@ -43,6 +47,16 @@ foreach (array_slice($in['messages'] ?? [], -12) as $m) {
         $messages[] = ['role' => $role, 'content' => $text];
     }
 }
+$merged = [];
+foreach ($messages as $m) {                // an unanswered question left in the history -> join it to the next one
+    if ($merged && end($merged)['role'] === $m['role']) {
+        $merged[count($merged) - 1]['content'] .= "\n\n" . $m['content'];
+    } else {
+        $merged[] = $m;
+    }
+}
+while ($merged && $merged[0]['role'] !== 'user') { array_shift($merged); }
+$messages = $merged;
 if (!$messages || end($messages)['role'] !== 'user') {
     out(['error' => 'Empty question.'], 400);
 }
@@ -167,18 +181,30 @@ function http_json(string $url, array $headers, array $body, int $timeout = 120)
 if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
     $sources = [];
     $research = '';
-    if (!empty($cfg['search_key'])) {
-        // up to 3 searches: team news for the 2 matches asked about, plus the question itself
+    $needsResearch = $matched || preg_match('/\b(news|injur|lineup|line-up|team|form|today|tonight|tomorrow|weekend|pick|bet|odds|ticket|match|game|league|win|predict|analys|who|which|best|safe|over|under|draw)/i', $question);
+    if (!empty($cfg['search_key']) && $needsResearch && left() > 60) {
+        // up to 3 news searches, run at the same time (max ~12 s)
         $queries = [];
         foreach (array_slice($matched, 0, 2) as $x) {
             $queries[] = $x[1]['home'] . ' vs ' . $x[1]['away'] . ' team news injuries predicted lineup';
         }
-        $queries[] = mb_substr(end($messages)['content'], 0, 300) . ' football';
+        if (count($queries) < 2) { $queries[] = mb_substr(end($messages)['content'], 0, 300) . ' football'; }
+        $mh = curl_multi_init();
+        $handles = [];
+        foreach ($queries as $q) {
+            $ch = curl_init('https://api.tavily.com/search');
+            curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_CONNECTTIMEOUT => 6,
+                CURLOPT_HTTPHEADER => ['content-type: application/json', 'Authorization: Bearer ' . $cfg['search_key']],
+                CURLOPT_POSTFIELDS => json_encode(['api_key' => $cfg['search_key'], 'query' => $q, 'topic' => 'news', 'days' => 5, 'max_results' => 5])]);
+            curl_multi_add_handle($mh, $ch);
+            $handles[] = $ch;
+        }
+        do { $st = curl_multi_exec($mh, $running); if ($running) { curl_multi_select($mh, 1.0); } } while ($running && $st === CURLM_OK);
         $seen = [];
-        foreach (array_slice($queries, 0, 3) as $q) {
-            [$c, $j] = http_json('https://api.tavily.com/search', ['Authorization: Bearer ' . $cfg['search_key']],
-                ['api_key' => $cfg['search_key'], 'query' => $q, 'topic' => 'news', 'days' => 5, 'max_results' => 5], 40);
-            if ($c !== 200) { continue; }
+        foreach ($handles as $ch) {
+            $j = json_decode((string) curl_multi_getcontent($ch), true) ?: [];
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
             foreach ($j['results'] ?? [] as $r) {
                 if (empty($r['url']) || isset($seen[$r['url']])) { continue; }
                 $seen[$r['url']] = true;
@@ -186,6 +212,7 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
                 $sources[] = ['url' => $r['url'], 'title' => $r['title'] ?? $r['url']];
             }
         }
+        curl_multi_close($mh);
     }
     $sys = $system . "\n\nWEB RESEARCH (news search results for this question):\n" . ($research ?: "No search results available – say so if news matters.");
     $contents = array_map(fn($m) => ['role' => $m['role'] === 'assistant' ? 'model' : 'user', 'parts' => [['text' => $m['content']]]], $messages);
@@ -194,19 +221,20 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
         if (!in_array($extra, $models, true)) { $models[] = $extra; }
     }
     foreach ($models as $i => $model) {
-        if ($i > 0) { usleep(700000); }
+        if (left() < 12) { break; }
+        if ($i > 0) { usleep(500000); }
         [$c, $j, $err] = http_json('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent?key=' . rawurlencode($cfg['gemini_key']), [],
             ['systemInstruction' => ['parts' => [['text' => $sys]]], 'contents' => $contents,
-             'generationConfig' => ['maxOutputTokens' => 2500, 'temperature' => 0.4]]);
+             'generationConfig' => ['maxOutputTokens' => 2500, 'temperature' => 0.4]], (int) max(10, min(55, left() - 5)));
         // busy / not available / not in the free tier -> try the next model
-        if (in_array($c, [0, 403, 404, 429, 500, 502, 503, 504], true)) { $lastErr = $j['error']['message'] ?? "HTTP $c"; continue; }
+        if (in_array($c, [0, 403, 404, 429, 500, 502, 503, 504], true)) { $lastErr = $j['error']['message'] ?? ($c ? "HTTP $c" : 'no reply in time'); continue; }
         if ($c !== 200) { out(['error' => 'AI service error: ' . ($j['error']['message'] ?? ("HTTP $c " . $err))], 502); }
         $text = '';
         foreach ($j['candidates'][0]['content']['parts'] ?? [] as $p) { $text .= $p['text'] ?? ''; }
         remember($memFile, $memory, end($messages)['content'], $text);
         out(['reply' => trim($text) ?: 'No answer was returned, please try again.', 'sources' => array_slice($sources, 0, 6)]);
     }
-    out(['error' => 'Google\'s free AI is very busy right now, even the backup models. Please try again in a few minutes.'], 502);
+    out(['error' => 'Google\'s free AI is very busy or slow right now, even the backup models (' . ($lastErr ?? 'timeout') . '). Please try again in a few minutes.'], 502);
 }
 
 $body = [
