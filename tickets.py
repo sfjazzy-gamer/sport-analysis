@@ -271,7 +271,8 @@ def rule_briefing(picks: list, tickets: dict) -> dict:
 def ai_briefing(picks: list, tickets: dict, movers: list, stats: dict, claude_fn) -> dict:
     cache = read_json(BRIEFING_FILE, {}) or {}
     every_h = float(os.getenv("BRIEFING_EVERY_HOURS", "3"))
-    if cache.get("briefing") and time.time() - cache.get("ts", 0) < every_h * 3600:
+    stale_rules = claude_fn is not None and (cache.get("briefing") or {}).get("source") == "rules"
+    if cache.get("briefing") and not stale_rules and time.time() - cache.get("ts", 0) < every_h * 3600:
         return cache["briefing"]
     facts = {"best_single_picks": picks[:8],
              "sample_tickets": {b: {t: tl[:2] for t, tl in by_t.items()} for b, by_t in tickets.items()},
