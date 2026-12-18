@@ -28,6 +28,7 @@ jobs:
       SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CHAT_PASSWORD: ${{ secrets.CHAT_PASSWORD }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}     # free alternative to ANTHROPIC_API_KEY
       # Budget mode (fits a $5 credit): cheap model, research twice a day, chat questions on demand
       ANTHROPIC_MODEL: claude-haiku-5-5
       CHAT_MODEL: claude-haiku-5-5

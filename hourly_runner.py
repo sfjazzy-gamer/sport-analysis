@@ -51,6 +51,9 @@ ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "").strip()
 SEARCH_API_KEY = os.getenv("SEARCH_API_KEY", "").strip()                 # Tavily (https://tavily.com)
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()           # free key from aistudio.google.com
+GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-3.5-flash,gemini-flash-latest,gemini-3-flash").split(",") if m.strip()]
+AI_ON = bool(ANTHROPIC_API_KEY or GEMINI_API_KEY)
 BETKING_LEAGUES = [int(x) for x in os.getenv(
     "BETKING_LEAGUES", "20000841,20000863,20000909,20000939,20001007,20001025,20001108,20001104,20001179,20003775"
 ).split(",") if x.strip()]
@@ -736,9 +739,37 @@ def news_adjust(probs: dict, inj: dict) -> tuple[dict, str | None]:
     return adj, f"{mh} home and {ma} away players listed as missing"
 
 
+def gemini_json(prompt: str, max_tokens: int = 1500) -> dict | None:
+    """Free alternative: Google Gemini (free API key, no card). Research comes from the news search results in the prompt."""
+    for model in GEMINI_MODELS:
+        try:
+            r = _session.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                              params={"key": GEMINI_API_KEY}, timeout=90,
+                              json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                                    "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4,
+                                                         "responseMimeType": "application/json"}})
+            if r.status_code in (404, 429, 403):     # model not found / not in the free tier - try the next one
+                log.info("Gemini %s not usable (HTTP %s), trying next model", model, r.status_code)
+                continue
+            if r.status_code != 200:
+                log.warning("Gemini %s HTTP %s: %s", model, r.status_code, r.text[:200])
+                return None
+            parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+            text = "".join(p.get("text", "") for p in parts)
+            m = re.search(r"\{.*\}", text, re.S)
+            return json.loads(m.group(0)) if m else None
+        except Exception as exc:
+            log.warning("Gemini call failed: %s", exc)
+            return None
+    log.warning("No Gemini model name worked - set GEMINI_MODEL in pipeline.yml")
+    return None
+
+
 def claude_json(prompt: str, web_uses: int = 0, max_tokens: int = 1200) -> dict | None:
-    """Ask Claude for a JSON answer. With web_uses > 0 Claude researches the web itself first."""
+    """Ask the AI for a JSON answer. Claude (if a key is set) researches the web itself; otherwise free Gemini."""
     if not ANTHROPIC_API_KEY:
+        if GEMINI_API_KEY:
+            return gemini_json(prompt, max_tokens=max(max_tokens, 1500))
         return None
     try:
         import anthropic
@@ -834,7 +865,7 @@ def build_insights(fixtures: list, now: datetime) -> dict:
             "news_headlines": [{"title": n["title"], "snippet": n["snippet"], "date": n["date"]} for n in news["items"]],
         }
         ins = claude_insight(facts) or rule_insight(fx)
-        ins.setdefault("source", "claude" if ANTHROPIC_API_KEY else "rules")
+        ins.setdefault("source", "claude" if ANTHROPIC_API_KEY else ("gemini" if GEMINI_API_KEY else "rules"))
         cache[fx["id"]] = {"ts": time.time(), "generated_wat": fmt_wat(now) + " WAT", "snapshot_drop": fx["max_drop"],
                            "insight": ins, "injuries": inj or None,
                            "news": [{"title": n["title"], "url": n["url"], "date": n["date"]} for n in news["items"]],
@@ -859,12 +890,13 @@ def write_chat_files():
         "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n"
         "<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n", encoding="utf-8")
     pw = os.getenv("CHAT_PASSWORD", "").strip()
-    if ANTHROPIC_API_KEY and pw:
+    if (ANTHROPIC_API_KEY or GEMINI_API_KEY) and pw:
         def q(v):
             return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
         cfg = ("<?php\n// Written automatically by the GitHub workflow. Do not share.\nreturn [\n"
-               f"  'api_key' => {q(ANTHROPIC_API_KEY)},\n  'password' => {q(pw)},\n"
-               f"  'model' => {q(os.getenv('CHAT_MODEL', ANTHROPIC_MODEL))},\n];\n")
+               f"  'api_key' => {q(ANTHROPIC_API_KEY)},\n  'gemini_key' => {q(GEMINI_API_KEY)},\n"
+               f"  'gemini_models' => {q(','.join(GEMINI_MODELS))},\n  'search_key' => {q(SEARCH_API_KEY)},\n"
+               f"  'password' => {q(pw)},\n  'model' => {q(os.getenv('CHAT_MODEL', ANTHROPIC_MODEL))},\n];\n")
         (DEPLOY / "chat-config.php").write_text(cfg, encoding="utf-8")
 
 
@@ -1019,10 +1051,24 @@ def main() -> int:
 
     # Best picks, tickets, AI briefing (with its own web research) and track record
     import tickets as tk
-    briefing_fn = (lambda prompt: claude_json(
-        "Before answering, research the web yourself: latest news, injuries and form for the matches named in the "
-        "facts (and any notable fixtures in the next 3 days). Use what you find. " + prompt,
-        web_uses=5, max_tokens=1800)) if ANTHROPIC_API_KEY else None
+    def briefing_fn(prompt):
+        if ANTHROPIC_API_KEY:
+            return claude_json(
+                "Before answering, research the web yourself: latest news, injuries and form for the matches named in the "
+                "facts (and any notable fixtures in the next 3 days). Use what you find. " + prompt, web_uses=5, max_tokens=1800)
+        # Gemini: the research is done here with the news search API, then given to the AI to read
+        research = []
+        if SEARCH_API_KEY:
+            ranked = sorted([f for f in fixtures if f.get("model")], key=lambda f: -(f["max_drop"] + 100 * max(0, f.get("value_edge") or 0)))
+            for f in ranked[:5]:
+                items = tavily_news(f"{f['home']} vs {f['away']} team news injuries preview")
+                research.append({"match": f"{f['home']} vs {f['away']}", "news": items[:4]})
+        out = claude_json("Recent news found by web research (use it, quote nothing you cannot see here): "
+                          + json.dumps(research, ensure_ascii=False) + "\n\n" + prompt, max_tokens=1800)
+        if out and research:
+            out["sources"] = [{"title": n["title"], "url": n["url"]} for r in research for n in r["news"]][:8]
+        return out
+    briefing_fn = briefing_fn if AI_ON else None
     tickets_out, track = tk.build_all(fixtures, history, stats, now, briefing_fn)
 
     # ---- deploy files ----
@@ -1032,7 +1078,7 @@ def main() -> int:
             "fixtures": len(fixtures), "with_model": sum(1 for f in fixtures if f["model"]),
             "dropping": sum(1 for f in fixtures if f["has_drop"])}
     write_json(DEPLOY / "odds.json", {"meta": meta, "fixtures": fixtures})
-    write_json(DEPLOY / "analysis.json", {"meta": {"last_updated_wat": meta["last_updated_wat"], "model": ANTHROPIC_MODEL if ANTHROPIC_API_KEY else "rules",
+    write_json(DEPLOY / "analysis.json", {"meta": {"last_updated_wat": meta["last_updated_wat"], "model": ANTHROPIC_MODEL if ANTHROPIC_API_KEY else ("gemini" if GEMINI_API_KEY else "rules"),
                                                    "news": bool(SEARCH_API_KEY), "injuries": bool(API_FOOTBALL_KEY)},
                                           "insights": {k: {kk: vv for kk, vv in v.items() if kk not in ("ts", "snapshot_drop")} for k, v in insights.items()}})
     write_json(DEPLOY / "tickets.json", dict(tickets_out, meta={"last_updated_wat": meta["last_updated_wat"],

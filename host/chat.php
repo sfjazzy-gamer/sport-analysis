@@ -111,6 +111,50 @@ $system = "You are the user's personal expert football betting analyst inside th
     . "Write in plain English with short sections or bullet points.\n\nLIVE DATA:\n"
     . json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
+function http_json(string $url, array $headers, array $body, int $timeout = 120): array
+{
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout,
+        CURLOPT_HTTPHEADER => array_merge(['content-type: application/json'], $headers), CURLOPT_POSTFIELDS => json_encode($body)]);
+    $resp = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    return [$code, $resp === false ? null : json_decode($resp, true), $err];
+}
+
+// ---------- Free option: Google Gemini + news search (Tavily) ----------
+if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
+    $sources = [];
+    $research = '';
+    if (!empty($cfg['search_key'])) {
+        $names = implode(' ', array_map(fn($x) => $x[1]['home'] . ' vs ' . $x[1]['away'], array_slice($matched, 0, 2)));
+        [$c, $j] = http_json('https://api.tavily.com/search', ['Authorization: Bearer ' . $cfg['search_key']],
+            ['api_key' => $cfg['search_key'], 'query' => mb_substr(trim($names . ' ' . end($messages)['content']), 0, 380) . ' football news',
+             'topic' => 'news', 'days' => 5, 'max_results' => 6], 40);
+        if ($c === 200) {
+            foreach ($j['results'] ?? [] as $r) {
+                $research .= "- " . ($r['title'] ?? '') . " (" . ($r['published_date'] ?? '') . "): " . mb_substr((string) ($r['content'] ?? ''), 0, 500) . "\n";
+                if (!empty($r['url'])) { $sources[] = ['url' => $r['url'], 'title' => $r['title'] ?? $r['url']]; }
+            }
+        }
+    }
+    $sys = $system . "\n\nWEB RESEARCH (news search results for this question):\n" . ($research ?: "No search results available – say so if news matters.");
+    $contents = array_map(fn($m) => ['role' => $m['role'] === 'assistant' ? 'model' : 'user', 'parts' => [['text' => $m['content']]]], $messages);
+    foreach (explode(',', (string) ($cfg['gemini_models'] ?? 'gemini-3.5-flash')) as $model) {
+        $model = trim($model);
+        [$c, $j, $err] = http_json('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent?key=' . rawurlencode($cfg['gemini_key']), [],
+            ['systemInstruction' => ['parts' => [['text' => $sys]]], 'contents' => $contents,
+             'generationConfig' => ['maxOutputTokens' => 1500, 'temperature' => 0.5]]);
+        if (in_array($c, [404, 429, 403], true)) { $lastErr = $j['error']['message'] ?? "HTTP $c"; continue; }
+        if ($c !== 200) { out(['error' => 'AI service error: ' . ($j['error']['message'] ?? ("HTTP $c " . $err))], 502); }
+        $text = '';
+        foreach ($j['candidates'][0]['content']['parts'] ?? [] as $p) { $text .= $p['text'] ?? ''; }
+        out(['reply' => trim($text) ?: 'No answer was returned, please try again.', 'sources' => array_slice($sources, 0, 6)]);
+    }
+    out(['error' => 'The free AI is busy or unavailable right now (' . ($lastErr ?? '') . '). Please try again in a minute.'], 502);
+}
+
 $body = [
     'model' => $cfg['model'] ?? 'claude-sonnet-5-5',
     'max_tokens' => 1500,
