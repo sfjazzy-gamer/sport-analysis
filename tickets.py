@@ -179,6 +179,62 @@ def best_picks(fixtures: list, now: float, n: int = 10) -> list:
     return rows[:n]
 
 
+def recommended(fixtures: list, now: float) -> list:
+    """Every match worth considering: its SAFEST selection (high chance, fair price) and/or its best VALUE selection
+    (AI chance clearly above what the price implies). One row per match and type, newest kickoff first in the page."""
+    rows = []
+    blocked = blocked_markets()
+    for f in fixtures:
+        m = f.get("model")
+        if not m or f["kickoff"] < now + 15 * 60:
+            continue
+        opts = []
+        for mk, (label, pf, _) in MARKETS.items():
+            if mk in blocked:
+                continue
+            prices = {b: book_odds(bk, mk) for b, bk in f["books"].items() if book_odds(bk, mk)}
+            if not prices:
+                continue
+            b, o = max(prices.items(), key=lambda kv: kv[1])
+            p = pf(m)
+            opts.append({"mk": mk, "label": label, "p": p, "o": o, "b": b, "ev": p * o - 1, "prices": prices})
+        # only outcomes the AI rates as LIKELY (70%+), at a price that is not clearly worse than fair,
+        # and not so short that it is worthless on a ticket
+        safe = [x for x in opts if x["p"] >= 0.70 and x["ev"] >= -0.05 and x["o"] >= 1.12]
+        if not safe:
+            continue
+        picked = [("safe", max(safe, key=lambda x: x["p"] + 0.5 * x["ev"]))]
+        mo, mk_ = f.get("model_only") or {}, f.get("market") or {}
+        agree = abs((mo.get("p1") or 0) - (mk_.get("p1") or 0)) < 0.08 if mo and mk_ else False
+        st = f.get("stats") or {}
+        for kind, x in picked:
+            score = (2 if x["p"] >= 0.75 else 1 if x["p"] >= 0.6 else 0) + (1 if agree else 0) + (1 if x["ev"] >= 0.03 else 0) \
+                - (1 if f.get("lineup_note") else 0) - (1 if f.get("book_count", 1) < 2 else 0)
+            conf = "high" if score >= 3 else "medium" if score >= 2 else "low"
+            why = []
+            if st.get("home_form"):
+                why.append(f"form {st['home_form']} vs {st['away_form']}")
+            if st.get("h2h"):
+                h = st["h2h"]
+                why.append(f"H2H {h['home_w']}W-{h['draw']}D-{h['away_w']}L")
+            g = f.get("goals")
+            if g:
+                why.append(f"AI expects {g['xg_home']}-{g['xg_away']}")
+            if f.get("has_drop"):
+                why.append(f"odds dropping {f['max_drop']:.1f}%")
+            if agree:
+                why.append("statistics and bookmakers agree")
+            if f.get("lineup_note"):
+                why.append(f["lineup_note"])
+            rows.append({"fixture_id": f["id"], "match": f"{f['home']} vs {f['away']}", "league": f["league"],
+                         "country": f.get("country"), "kickoff": f["kickoff"], "kickoff_wat": f["kickoff_wat"],
+                         "type": kind, "market": x["mk"], "label": x["label"], "prob": round(x["p"], 4),
+                         "best_odds": x["o"], "book": x["b"], "odds_by_book": x["prices"], "fair_odds": round(1 / x["p"], 2),
+                         "ev": round(x["ev"], 4), "confidence": conf, "reason": "; ".join(why)})
+    rows.sort(key=lambda r: -r["prob"])
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # Track record
 # ---------------------------------------------------------------------------
@@ -475,6 +531,11 @@ def build_all(fixtures: list, history: dict, stats: dict, now: datetime, claude_
         if any(by_t.values()):
             tickets[book] = by_t
     picks = best_picks(fixtures, ts)
+    try:
+        recs = recommended(fixtures, ts)
+    except Exception as exc:
+        log.warning("Recommended list failed: %s", exc)
+        recs = []
     movers = [{"match": f"{f['home']} vs {f['away']}", "max_drop": f["max_drop"], "books": f["sharp_books"]}
               for f in sorted(fixtures, key=lambda f: -f["max_drop"])[:8] if f["max_drop"] >= 3]
     briefing = ai_briefing(picks, tickets, movers, stats, claude_fn)
@@ -492,4 +553,4 @@ def build_all(fixtures: list, history: dict, stats: dict, now: datetime, claude_
         log.warning("Pick performance failed: %s", exc)
     n = sum(len(tl) for by_t in tickets.values() for tl in by_t.values())
     log.info("Tickets: %d built across %d bookmakers; %d best picks", n, len(tickets), len(picks))
-    return ({"tickets": tickets, "best_picks": picks, "briefing": briefing, "targets": TARGETS}, track)
+    return ({"tickets": tickets, "best_picks": picks, "recommended": recs, "briefing": briefing, "targets": TARGETS}, track)
