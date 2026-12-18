@@ -1,34 +1,30 @@
-"""One-off check of which free data sources GitHub's servers can reach (no keys printed)."""
 import os, json, requests
 H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"}
-def t(name, url, **kw):
+def t(name, url, n=250, **kw):
     try:
         r = requests.get(url, headers={**H, **kw.pop("headers", {})}, timeout=25, **kw)
-        body = r.text[:300].replace("\n", " ")
-        print(f"## {name}: HTTP {r.status_code} len={len(r.content)} :: {body}")
+        print(f"## {name}: HTTP {r.status_code} len={len(r.content)} :: {r.text[:n].replace(chr(10),' ')}")
         return r
     except Exception as e:
         print(f"## {name}: ERROR {e}")
-t("espn aus.1 scoreboard", "https://site.api.espn.com/apis/site/v2/sports/soccer/aus.1/scoreboard?dates=20251001-20251218&limit=500")
-r = t("espn eng.1 scoreboard", "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20251201-20251217&limit=200")
+r = t("espn eng.1 one date", "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20261213")
 try:
-    ev = r.json()["events"][0]; print("espn event keys", list(ev)[:15]); eid = ev["id"]
-    s = t("espn summary", f"https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/summary?event={eid}")
-    print("summary keys", list(s.json())[:25])
+    ev = r.json()["events"]; print("events", len(ev));
+    if ev:
+        eid = ev[0]["id"]; s = t("espn summary", f"https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/summary?event={eid}", n=80)
+        j = s.json(); print("summary keys", list(j)); ro = j.get("rosters") or []
+        print("rosters", len(ro), [ (x.get("team",{}).get("displayName"), len(x.get("roster",[]))) for x in ro])
+        bs = j.get("boxscore",{}).get("teams",[])
+        print("box stats", [ [st.get("name") for st in b.get("statistics",[])][:30] for b in bs][:1])
 except Exception as e: print("espn parse", e)
-t("espn leagues list", "https://site.api.espn.com/apis/site/v2/sports/soccer/leagues")
-t("understat league page", "https://understat.com/league/EPL/2025")
-t("understat getLeagueData", "https://understat.com/getLeagueData/EPL/2025", headers={"X-Requested-With": "XMLHttpRequest", "Referer": "https://understat.com/league/EPL/2025"})
-t("fd new RUS", "https://www.football-data.co.uk/new/RUS.csv")
-t("fixturedownload", "https://fixturedownload.com/feed/json/aleague-men-2025")
+t("espn aus.1 one date", "https://site.api.espn.com/apis/site/v2/sports/soccer/aus.1/scoreboard?dates=20261213")
+t("espn no date", "https://site.api.espn.com/apis/site/v2/sports/soccer/aus.1/scoreboard")
+t("understat root", "https://understat.com/", n=200)
+t("fotmob leagues", "https://www.fotmob.com/api/leagues?id=47", n=200)
+t("fixturedownload epl-2026", "https://fixturedownload.com/feed/json/epl-2026", n=150)
+t("fixturedownload epl-2025", "https://fixturedownload.com/feed/json/epl-2025", n=150)
+t("fixturedownload index", "https://fixturedownload.com/", n=100)
+t("clubelo", "http://api.clubelo.com/2026-12-17", n=150)
 k = os.environ.get("API_FOOTBALL_KEY", "")
-if k:
-    for name, path in [("apif status", "status"), ("apif aleague 2025", "fixtures?league=188&season=2025&status=FT"),
-                       ("apif aleague 2024", "fixtures?league=188&season=2024&status=FT"), ("apif lineups", "fixtures/lineups?fixture=1208021")]:
-        r = t(name, f"https://v3.football.api-sports.io/{path}", headers={"x-apisports-key": k})
-        try:
-            j = r.json(); print("   errors:", j.get("errors"), "results:", j.get("results"),
-                               "plan:", (j.get("response") or {}).get("subscription") if isinstance(j.get("response"), dict) else "")
-        except Exception: pass
-else:
-    print("no API_FOOTBALL_KEY")
+for name, path in [("apif date today", "fixtures?date=2026-12-17"), ("apif injuries", "injuries?date=2026-12-18")]:
+    r = t(name, f"https://v3.football.api-sports.io/{path}", n=300, headers={"x-apisports-key": k})
