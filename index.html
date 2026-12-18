@@ -362,7 +362,10 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
 
   function insightHtml(f) {
     var ins = D.insights[f.id];
-    if (!ins) return "<p>No AI insight for this match yet. Insights are written for the 10 matches with the biggest odds drops and value gaps each run.</p>";
+    var askBtn = '<button class="drawer-btn" data-ask="' + esc(f.home + " vs " + f.away) + '" style="margin-top:8px">Ask the AI analyst about this match ✦</button>';
+    if (!ins) return "<p>The automatic insight is only written for the few matches with the biggest odds drops and value gaps each hour (to stay inside the free AI limits)." +
+      (f.model ? "" : " This league also has no team statistics yet, so the AI can only use the bookmakers' odds and news.") +
+      " Tap below and the analyst will research this match for you now.</p>" + askBtn;
     var i = ins.insight || {}, h = "";
     h += "<h4>" + esc(i.headline || "AI Match Insight") + ' <span class="risk ' + esc(i.risk_level || "medium") + '">' + esc(i.risk_level || "?") + " risk</span></h4>";
     if (i.market_movement) h += "<p><b>Market:</b> " + esc(i.market_movement) + "</p>";
@@ -376,6 +379,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
         " · " + esc(f.away) + ": " + ((inj.away || []).map(function (p) { return esc(p.name) + " (" + esc(p.reason || p.type) + ")"; }).join(", ") || "none") + "</p>";
     }
     if (ins.news && ins.news.length) h += "<p><b>Sources:</b> " + ins.news.map(function (n) { return '<a href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.title) + "</a>"; }).join(" · ") + "</p>";
+    h += askBtn;
     return h + '<p class="meta">Generated ' + esc(ins.generated_wat) + " · " + esc(i.source || "") + " · confidence " + esc(i.confidence || "–") + "</p>";
   }
 
@@ -474,7 +478,14 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
   $("dropOnly").addEventListener("change", function () { S.dropOnly = this.checked; S.limit = PAGE; render(); });
   $("modelOnly").addEventListener("change", function () { S.modelOnly = this.checked; S.limit = PAGE; render(); });
   $("more").addEventListener("click", function () { S.limit += PAGE; render(); });
-  $("list").addEventListener("click", function (e) { var b = e.target.closest(".drawer-btn"); if (!b) return; var id = b.getAttribute("data-id"); open[id] = !open[id]; render(); });
+  $("list").addEventListener("click", function (e) {
+    var a = e.target.closest("[data-ask]");
+    if (a) {
+      document.querySelector('#views [data-v="ask"]').click();
+      ask("Analyse " + a.getAttribute("data-ask") + " for me: team news, injuries, form, what the odds say, and the best selection (or whether to avoid it).");
+      window.scrollTo(0, 0); return;
+    }
+    var b = e.target.closest(".drawer-btn"); if (!b) return; var id = b.getAttribute("data-id"); open[id] = !open[id]; render(); });
 
   // ---------- views ----------
   $("views").addEventListener("click", function (e) {
