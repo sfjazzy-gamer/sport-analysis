@@ -216,16 +216,15 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
     }
     $sys = $system . "\n\nWEB RESEARCH (news search results for this question):\n" . ($research ?: "No search results available – say so if news matters.");
     $contents = array_map(fn($m) => ['role' => $m['role'] === 'assistant' ? 'model' : 'user', 'parts' => [['text' => $m['content']]]], $messages);
-    $models = array_filter(array_map('trim', explode(',', (string) ($cfg['gemini_models'] ?? 'gemini-3.5-flash'))));
-    foreach (['gemini-flash-latest', 'gemini-flash-lite-latest'] as $extra) {   // lighter backups when the main one is busy
-        if (!in_array($extra, $models, true)) { $models[] = $extra; }
-    }
-    foreach ($models as $i => $model) {
+    // fastest-failing first, each with a short time limit, so a stuck model never blocks the answer
+    $models = ['gemini-flash-latest' => 25, 'gemini-3.5-flash' => 30, 'gemini-flash-lite-latest' => 40, 'gemini-3.5-flash-lite' => 30];
+    $i = 0;
+    foreach ($models as $model => $limit) {
         if (left() < 12) { break; }
-        if ($i > 0) { usleep(500000); }
+        if ($i++ > 0) { usleep(300000); }
         [$c, $j, $err] = http_json('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent?key=' . rawurlencode($cfg['gemini_key']), [],
             ['systemInstruction' => ['parts' => [['text' => $sys]]], 'contents' => $contents,
-             'generationConfig' => ['maxOutputTokens' => 2500, 'temperature' => 0.4]], (int) max(10, min(55, left() - 5)));
+             'generationConfig' => ['maxOutputTokens' => 2500, 'temperature' => 0.4]], (int) max(10, min($limit, left() - 5)));
         // busy / not available / not in the free tier -> try the next model
         if (in_array($c, [0, 403, 404, 429, 500, 502, 503, 504], true)) { $lastErr = $j['error']['message'] ?? ($c ? "HTTP $c" : 'no reply in time'); continue; }
         if ($c !== 200) { out(['error' => 'AI service error: ' . ($j['error']['message'] ?? ("HTTP $c " . $err))], 502); }

@@ -53,7 +53,7 @@ API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "").strip()
 SEARCH_API_KEY = os.getenv("SEARCH_API_KEY", "").strip()                 # Tavily (https://tavily.com)
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()           # free key from aistudio.google.com
-GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-3.5-flash,gemini-flash-latest,gemini-3-flash,gemini-flash-lite-latest").split(",") if m.strip()]
+GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-flash-latest,gemini-3.5-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite").split(",") if m.strip()]
 AI_ON = bool(ANTHROPIC_API_KEY or GEMINI_API_KEY)
 BETKING_LEAGUES = [int(x) for x in os.getenv(
     "BETKING_LEAGUES", "20000841,20000863,20000909,20000939,20001007,20001025,20001108,20001104,20001179,20003775"
@@ -813,7 +813,7 @@ def gemini_json(prompt: str, max_tokens: int = 1500) -> dict | None:
         for attempt in range(2):
             try:
                 r = _session.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                  params={"key": GEMINI_API_KEY}, timeout=120,
+                                  params={"key": GEMINI_API_KEY}, timeout=60,
                                   json={"contents": [{"role": "user", "parts": [{"text": prompt + "\n\nReturn ONLY valid, complete JSON."}]}],
                                         "generationConfig": {"maxOutputTokens": 8192, "temperature": 0.3,
                                                              "responseMimeType": "application/json"}})
