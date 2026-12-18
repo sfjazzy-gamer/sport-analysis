@@ -3,7 +3,7 @@
  * Bet9ja reader for your own hosting (Bet9ja refuses GitHub's servers).
  * Run it from a cron job in your hosting panel, every hour at minute 50:
  *   /usr/local/bin/php /home/suncharg/domains/sunchargev.com.ng/public_html/sport-ai/bet9ja_feed.php
- * It saves feed/bet9ja.json (blocked from the web); the GitHub workflow collects it by FTP.
+ * It saves bet9ja-feed.json; the GitHub workflow downloads it from your website.
  */
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -11,10 +11,7 @@ if (PHP_SAPI !== 'cli') {
 }
 @set_time_limit(600);
 date_default_timezone_set('Africa/Lagos');
-$dir = __DIR__ . '/feed';
-if (!is_dir($dir)) {
-    mkdir($dir, 0755, true);
-}
+$dir = __DIR__;   // writes bet9ja-feed.json + bet9ja-status.txt next to the tracker
 
 function get_json(string $url): ?array
 {
@@ -37,7 +34,7 @@ function get_json(string $url): ?array
 
 $sports = get_json('https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetSports?DISP=0');
 if (!$sports || ($sports['R'] ?? '') !== 'OK') {
-    file_put_contents($dir . '/status.txt', date('Y-m-d H:i') . " Bet9ja refused this server too\n");
+    file_put_contents($dir . '/bet9ja-status.txt', date('Y-m-d H:i') . " Bet9ja refused this server too\n");
     exit(1);
 }
 $soccer = $sports['D']['PAL']['1'] ?? null;
@@ -80,8 +77,8 @@ foreach ($groups as $i => $gid) {
         ];
     }
 }
-$tmp = $dir . '/bet9ja.json.tmp';
+$tmp = $dir . '/bet9ja-feed.json.tmp';
 file_put_contents($tmp, json_encode(['ts' => time(), 'updated' => date('Y-m-d H:i') . ' WAT', 'events' => $events]));
-rename($tmp, $dir . '/bet9ja.json');
-file_put_contents($dir . '/status.txt', date('Y-m-d H:i') . ' OK: ' . count($events) . " matches from " . count($groups) . " leagues\n");
+rename($tmp, $dir . '/bet9ja-feed.json');
+file_put_contents($dir . '/bet9ja-status.txt', date('Y-m-d H:i') . ' OK: ' . count($events) . " matches from " . count($groups) . " leagues\n");
 echo count($events) . " Bet9ja matches saved\n";

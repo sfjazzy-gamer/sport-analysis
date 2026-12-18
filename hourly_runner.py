@@ -882,6 +882,15 @@ def build_insights(fixtures: list, now: datetime) -> dict:
     return cache
 
 
+def write_manifest():
+    """List of files (with checksums) that update.php on your hosting downloads from the 'site' branch."""
+    files = {}
+    for p in sorted(DEPLOY.rglob("*")):
+        if p.is_file() and p.name not in ("manifest.json", "chat-config.php"):
+            files[p.relative_to(DEPLOY).as_posix()] = hashlib.sha1(p.read_bytes()).hexdigest()
+    write_json(DEPLOY / "manifest.json", {"generated": now_utc().isoformat(timespec="seconds"), "files": files})
+
+
 def write_chat_files():
     """Copies the analyst chat (and the Bet9ja hosting reader) into deploy/; the API key goes only into
     chat-config.php on your hosting - it is never committed to GitHub."""
@@ -889,10 +898,6 @@ def write_chat_files():
         src = ROOT / "host" / name
         if src.exists():
             (DEPLOY / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
-    (DEPLOY / "feed").mkdir(exist_ok=True)
-    (DEPLOY / "feed" / ".htaccess").write_text(
-        "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n"
-        "<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n", encoding="utf-8")
     pw = os.getenv("CHAT_PASSWORD", "").strip()
     if (ANTHROPIC_API_KEY or GEMINI_API_KEY) and pw:
         def q(v):
@@ -1102,6 +1107,7 @@ def main() -> int:
         "    Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n"
         "  </FilesMatch>\n"
         "</IfModule>\n", encoding="utf-8")
+    write_manifest()
     log.info("Done: %d fixtures (%d with model, %d dropping)", meta["fixtures"], meta["with_model"], meta["dropping"])
     return 0
 

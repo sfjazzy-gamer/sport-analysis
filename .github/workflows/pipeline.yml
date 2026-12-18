@@ -77,10 +77,15 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
         run: |
           mkdir -p data/feeds
-          HOST="${FTP_SERVER#ftp://}"; HOST="${HOST%/}"
-          curl -s --fail --ssl --insecure --max-time 60 --user "${FTP_USERNAME}:${FTP_PASSWORD}" \
-            "ftp://${HOST}/${FTP_DIR}feed/bet9ja.json" -o data/feeds/bet9ja.json \
-            && echo "Bet9ja feed downloaded" || echo "No Bet9ja feed on the hosting yet"
+          if curl -s --fail --max-time 40 -A "Mozilla/5.0" "https://sunchargev.com.ng/sport-ai/bet9ja-feed.json?t=$(date +%s)" -o data/feeds/bet9ja.json; then
+            echo "Bet9ja feed downloaded from the website"
+          else
+            HOST="${FTP_SERVER#ftp://}"; HOST="${HOST%/}"
+            curl -s --fail --ssl --insecure --max-time 40 --user "${FTP_USERNAME}:${FTP_PASSWORD}" \
+              "ftp://${HOST}/${FTP_DIR}bet9ja-feed.json" -o data/feeds/bet9ja.json \
+              && echo "Bet9ja feed downloaded by FTP" || echo "No Bet9ja feed available"
+          fi
+          python -c "import json;json.load(open('data/feeds/bet9ja.json'))" 2>/dev/null || rm -f data/feeds/bet9ja.json
 
       - name: Hourly odds, learning and AI insights
         run: python hourly_runner.py
@@ -97,33 +102,27 @@ jobs:
             for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 10; done
           fi
 
-      - name: Upload to Whogohost (FTP, port 21)
-        id: ftp1
-        continue-on-error: true
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          port: 21
-          protocol: ftps          # encrypted FTP on port 21; change to "ftp" only if your host does not support it
-          security: loose         # accepts the shared-hosting certificate
-          local-dir: ./deploy/
-          server-dir: ${{ env.FTP_DIR }}
-
-      - name: Wait before retrying the upload
-        if: steps.ftp1.outcome == 'failure'
-        run: sleep 90
-
-      - name: Retry upload to Whogohost
-        if: steps.ftp1.outcome == 'failure'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          port: 21
-          protocol: ftps          # encrypted FTP on port 21; change to "ftp" only if your host does not support it
-          security: loose         # accepts the shared-hosting certificate
-          local-dir: ./deploy/
-          server-dir: ${{ env.FTP_DIR }}
+      - name: Publish the website files (your hosting downloads them with update.php)
+        run: |
+          cd deploy
+          if [ -f chat-config.php ]; then
+            # lock the chat settings so only your hosting (which holds the private key in update.php) can open them
+            openssl rand -hex 32 | tr -d '\n' > /tmp/k
+            openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -in chat-config.php -out chat-config.enc -pass file:/tmp/k
+            openssl pkeyutl -encrypt -pubin -inkey ../host/site_public.pem -pkeyopt rsa_padding_mode:oaep -in /tmp/k -out chat-config.key
+            rm -f /tmp/k chat-config.php      # the plain file (with keys) is never published
+            python - <<'PY'
+          import json, hashlib, pathlib
+          m = json.load(open("manifest.json"))
+          for f in ("chat-config.enc", "chat-config.key"):
+              m["files"][f] = hashlib.sha1(pathlib.Path(f).read_bytes()).hexdigest()
+          json.dump(m, open("manifest.json", "w"))
+          PY
+          fi
+          git init -q -b site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "site $(TZ=Africa/Lagos date '+%Y-%m-%d %H:%M') WAT"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" site
+          echo "Published to the 'site' branch"
