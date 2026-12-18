@@ -722,19 +722,42 @@ def summarise_live(stats: dict, online: OnlineLearner | None, learned_now: int, 
 # ---------------------------------------------------------------------------
 # 6. News, injuries and Claude insights
 # ---------------------------------------------------------------------------
-def tavily_news(query: str) -> list:
+MIN_SOURCES = int(os.getenv("NEWS_MIN_SOURCES", "3"))   # team news counts only when this many different websites agree
+
+
+def domain_of(url: str) -> str:
+    host = re.sub(r"^https?://", "", url or "").split("/")[0].lower()
+    host = re.sub(r"^(www|m|amp|mobile)\.", "", host)
+    parts = host.split(".")
+    # bbc.co.uk / goal.com.ng -> keep the registrable part
+    return ".".join(parts[-3:]) if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "net") else ".".join(parts[-2:])
+
+
+TAVILY_DAILY = int(os.getenv("TAVILY_DAILY_LIMIT", "24"))   # free plan = 1,000 searches a month, shared with the chat
+
+
+def tavily_news(query: str, max_results: int = 8) -> list:
     if not SEARCH_API_KEY:
         return []
+    bud_file = DATA / "tavily_budget.json"
+    bud = read_json(bud_file, {}) or {}
+    day = now_utc().strftime("%Y-%m-%d")
+    if bud.get("day") != day:
+        bud = {"day": day, "used": 0}
+    if bud["used"] >= TAVILY_DAILY:
+        return []
+    bud["used"] += 1
+    write_json(bud_file, bud)
     try:
         r = _session.post("https://api.tavily.com/search", timeout=30,
                           headers={"Authorization": f"Bearer {SEARCH_API_KEY}", "Content-Type": "application/json"},
                           json={"api_key": SEARCH_API_KEY, "query": query, "topic": "news", "days": 4,
-                                "max_results": 5, "search_depth": "basic"})
+                                "max_results": max_results, "search_depth": "basic"})
         if r.status_code != 200:
             log.warning("Search API HTTP %s", r.status_code)
             return []
         return [{"title": x.get("title", "")[:160], "url": x.get("url", ""), "snippet": (x.get("content") or "")[:400],
-                 "date": x.get("published_date", "")} for x in r.json().get("results", [])]
+                 "date": x.get("published_date", ""), "site": domain_of(x.get("url", ""))} for x in r.json().get("results", [])]
     except Exception as exc:
         log.warning("Search API failed: %s", exc)
         return []
@@ -787,6 +810,55 @@ def lineup_adjust(probs: dict, lu: dict | None) -> tuple[dict, str | None]:
     p1, p2, px = p1 - d1 + d2 * 0.6, p2 - d2 + d1 * 0.6, px + (d1 + d2) * 0.4
     s_ = p1 + px + p2
     return dict(probs, p1=p1 / s_, px=px / s_, p2=p2 / s_), f"{mh} home and {ma} away regular starters left out"
+
+
+OUT_WORDS = ("injur", " out", "miss", "doubt", "suspend", " ban", "ruled", "knock", "sideline", "absent", "unavailable", "fitness", "strain", "surgery")
+BACK_WORDS = ("return", " fit", " back", "available", "recover", "boost")
+
+
+def verify_claims(claims, items: list, inj: dict, fx: dict) -> tuple[list, list]:
+    """Check every team-news claim the AI made against the actual articles: a claim is CONFIRMED only when
+    at least MIN_SOURCES different websites mention that player (API-Football's injury list counts as one source).
+    The AI's own count is never trusted."""
+    confirmed, unconfirmed = [], []
+    api_names = {side: {norm_team(p.get("name") or "") for p in (inj or {}).get(side, [])} for side in ("home", "away")}
+    for c in claims if isinstance(claims, list) else []:
+        if not isinstance(c, dict) or not c.get("player"):
+            continue
+        player = str(c["player"]).strip()
+        last = norm_team(player).split(" ")[-1] if norm_team(player) else ""
+        if len(last) < 3:
+            continue
+        kind = str(c.get("type") or c.get("status") or "").lower()
+        words = BACK_WORDS if kind in ("back", "fit", "available", "returns") else OUT_WORDS
+        sites = set()
+        # an article counts only if it names the player AND talks about that kind of news (injury/ban or return)
+        for it in items:
+            text = norm_team(f"{it.get('title', '')} {it.get('snippet', '')}")
+            if last in text.split(" ") and any(w in text for w in words):
+                sites.add(it.get("site") or domain_of(it.get("url", "")))
+        side = c.get("team") if c.get("team") in ("home", "away") else None
+        if side and any(last in n.split(" ") for n in api_names.get(side, set())):
+            sites.add("api-football (injury list)")
+        row = {"player": player, "team": fx["home"] if side == "home" else fx["away"] if side == "away" else c.get("team"),
+               "side": side, "status": c.get("type") or c.get("status") or "", "claim": str(c.get("claim", ""))[:200],
+               "sources": sorted(sites), "n_sources": len(sites)}
+        (confirmed if len(sites) >= MIN_SOURCES else unconfirmed).append(row)
+    return confirmed, unconfirmed
+
+
+def news_adjust_confirmed(probs: dict, confirmed: list) -> tuple[dict, str | None]:
+    """Only CONFIRMED absences (3+ different sources) move the chances: 2.5 % of that side's win chance each, max 12 %."""
+    out = [c for c in confirmed if str(c.get("status", "")).lower() in ("out", "missing", "injured", "suspended", "ruled out")]
+    mh = sum(1 for c in out if c["side"] == "home")
+    ma = sum(1 for c in out if c["side"] == "away")
+    if not probs or (not mh and not ma):
+        return probs, None
+    p1, px, p2 = probs["p1"], probs["px"], probs["p2"]
+    d1, d2 = p1 * min(0.12, 0.025 * mh), p2 * min(0.12, 0.025 * ma)
+    p1, p2, px = p1 - d1 + d2 * 0.6, p2 - d2 + d1 * 0.6, px + (d1 + d2) * 0.4
+    s_ = p1 + px + p2
+    return dict(probs, p1=p1 / s_, px=px / s_, p2=p2 / s_), f"{mh} home and {ma} away absences confirmed by {MIN_SOURCES}+ sources"
 
 
 def news_adjust(probs: dict, inj: dict) -> tuple[dict, str | None]:
@@ -881,10 +953,13 @@ def claude_insight(facts: dict) -> dict | None:
     prompt = (
         "You are a careful football betting-market analyst. " + research +
         "Write a short risk and market-movement summary. Do not invent injuries, results or statistics; "
+        "list every player absence or return you read about in news_claims, citing the numbered NEWS items that say it; "
         "if you found nothing reliable, say so. Never promise an outcome.\n\n"
         "Reply with JSON only, no other text, using exactly these keys:\n"
         '{"headline": "max 12 words", "market_movement": "1-2 sentences", '
         '"team_news": "1-2 sentences, or \\"No confirmed team news.\\"", '
+        '"news_claims": [{"player": "name", "team": "home|away", "type": "out|doubtful|suspended|back", '
+        '"claim": "short", "sources": [numbers of the NEWS items that say it]}], '
         '"model_view": "1-2 sentences comparing the model with the market", '
         '"risks": ["2-4 short risk points"], "risk_level": "low|medium|high", '
         '"confidence": "low|medium|high"}\n\nFACTS:\n' + json.dumps(facts, ensure_ascii=False, default=str)
@@ -926,7 +1001,12 @@ def build_insights(fixtures: list, now: datetime) -> dict:
         news = news_cache.get(nkey)
         if not news or time.time() - news.get("ts", 0) > NEWS_TTL_H * 3600:
             items = tavily_news(f"{fx['home']} vs {fx['away']} team news injuries suspensions")
-            news = {"ts": time.time(), "items": items}
+            seen = {i["url"] for i in items}
+            for extra in (tavily_news(f"{fx['home']} injury news", 6) + tavily_news(f"{fx['away']} injury news", 6)):
+                if extra["url"] not in seen:
+                    seen.add(extra["url"])
+                    items.append(extra)
+            news = {"ts": time.time(), "items": items[:20]}
             news_cache[nkey] = news
         adj, adj_note = news_adjust(fx.get("model"), inj)
         facts = {
@@ -937,13 +1017,32 @@ def build_insights(fixtures: list, now: datetime) -> dict:
             "value_edge_best_price": fx.get("value_edge"), "value_pick": fx.get("value_pick"),
             "clubelo": fx.get("clubelo"), "elo_model": fx.get("elo"), "form": fx.get("stats"),
             "injuries_api_football": inj or "not available",
-            "news_headlines": [{"title": n["title"], "snippet": n["snippet"], "date": n["date"]} for n in news["items"]],
+            "NEWS": [{"n": i + 1, "site": n.get("site") or domain_of(n.get("url", "")), "title": n["title"],
+                      "snippet": n["snippet"], "date": n["date"]} for i, n in enumerate(news["items"])],
         }
+        facts.pop("news_adjusted_probabilities", None)
+        facts.pop("adjustment_reason", None)
         ins = claude_insight(facts) or rule_insight(fx)
+        confirmed, unconfirmed = verify_claims(ins.pop("news_claims", None), news["items"], inj, fx)
+        adj, adj_note = news_adjust_confirmed(fx.get("model"), confirmed)
+        if confirmed or unconfirmed:
+            parts = []
+            if confirmed:
+                parts.append("Confirmed by " + str(MIN_SOURCES) + "+ sources: " + "; ".join(
+                    f"{c['player']} ({c['team']}) {c['status']}".strip() for c in confirmed) + ".")
+            if unconfirmed:
+                parts.append("Unconfirmed, not used: " + "; ".join(
+                    f"{c['player']} ({c['team']}) {c['status']} – {c['n_sources']} source{'s' if c['n_sources'] != 1 else ''}".strip()
+                    for c in unconfirmed) + ".")
+            ins["team_news"] = " ".join(parts)
+        elif ins.get("source") != "rules":
+            ins["team_news"] = "No team news confirmed by " + str(MIN_SOURCES) + " or more different sources."
         ins.setdefault("source", "claude" if ANTHROPIC_API_KEY else ("gemini" if GEMINI_API_KEY else "rules"))
         cache[fx["id"]] = {"ts": time.time(), "generated_wat": fmt_wat(now) + " WAT", "snapshot_drop": fx["max_drop"],
                            "insight": ins, "injuries": inj or None,
-                           "news": [{"title": n["title"], "url": n["url"], "date": n["date"]} for n in news["items"]],
+                           "news_confirmed": confirmed, "news_unconfirmed": unconfirmed,
+                           "news": [{"title": n["title"], "url": n["url"], "date": n["date"],
+                                     "site": n.get("site") or domain_of(n.get("url", ""))} for n in news["items"]],
                            "news_adjusted": {k: clean_num(v) for k, v in adj.items()} if adj_note else None,
                            "adjustment_reason": adj_note}
         log.info("Insight: %s vs %s (%s)", fx["home"], fx["away"], ins.get("source"))

@@ -156,6 +156,11 @@ $system = "You are the user's personal expert football betting analyst inside th
     . "When a confirmed line-up shows regular starters left out, say so. If 'ticket_check' is present, go through the user's "
     . "ticket game by game: keep, remove or replace, and explain each in one line, then give the improved ticket. "
     . "Use 'notes_from_earlier_conversations' to remember what the user asked before. "
+    . "STRICT NEWS RULE: state an injury, suspension, line-up or return as a fact ONLY if at least 3 DIFFERENT websites in the "
+    . "WEB RESEARCH (different names in brackets) report it; then write 'Confirmed (3+ sources: site1, site2, site3)'. "
+    . "If fewer than 3 different websites report it, write 'Unconfirmed (N source/s: site)' and do NOT let it change your picks. "
+    . "The tracker's 'injuries' data and 'ai_insight' team_news were already checked the same way. Confirmed starting line-ups "
+    . "(confirmed_lineup) are official team sheets and count as confirmed. Never present older or single-source news as certain. "
     . "Write in plain English with short sections or bullet points.\n\nLIVE DATA:\n"
     . json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
@@ -188,14 +193,19 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
         foreach (array_slice($matched, 0, 2) as $x) {
             $queries[] = $x[1]['home'] . ' vs ' . $x[1]['away'] . ' team news injuries predicted lineup';
         }
+        if ($matched) {                       // extra searches so a claim can be checked against more websites
+            $queries[] = $matched[0][1]['home'] . ' injury news';
+            $queries[] = $matched[0][1]['away'] . ' injury news';
+        }
         if (count($queries) < 2) { $queries[] = mb_substr(end($messages)['content'], 0, 300) . ' football'; }
+        $queries = array_slice($queries, 0, 4);
         $mh = curl_multi_init();
         $handles = [];
         foreach ($queries as $q) {
             $ch = curl_init('https://api.tavily.com/search');
             curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_CONNECTTIMEOUT => 6,
                 CURLOPT_HTTPHEADER => ['content-type: application/json', 'Authorization: Bearer ' . $cfg['search_key']],
-                CURLOPT_POSTFIELDS => json_encode(['api_key' => $cfg['search_key'], 'query' => $q, 'topic' => 'news', 'days' => 5, 'max_results' => 5])]);
+                CURLOPT_POSTFIELDS => json_encode(['api_key' => $cfg['search_key'], 'query' => $q, 'topic' => 'news', 'days' => 5, 'max_results' => 7])]);
             curl_multi_add_handle($mh, $ch);
             $handles[] = $ch;
         }
@@ -208,7 +218,9 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
             foreach ($j['results'] ?? [] as $r) {
                 if (empty($r['url']) || isset($seen[$r['url']])) { continue; }
                 $seen[$r['url']] = true;
-                $research .= "- " . ($r['title'] ?? '') . " (" . ($r['published_date'] ?? '') . "): " . mb_substr((string) ($r['content'] ?? ''), 0, 450) . "\n";
+                $host = preg_replace('/^(www|m|amp|mobile)\./', '', strtolower((string) parse_url($r['url'], PHP_URL_HOST)));
+                $research .= '[' . (count($sources) + 1) . '] (' . $host . ', ' . ($r['published_date'] ?? 'no date') . ') ' . ($r['title'] ?? '') . ': '
+                    . mb_substr((string) ($r['content'] ?? ''), 0, 400) . "\n";
                 $sources[] = ['url' => $r['url'], 'title' => $r['title'] ?? $r['url']];
             }
         }
