@@ -742,26 +742,30 @@ def news_adjust(probs: dict, inj: dict) -> tuple[dict, str | None]:
 def gemini_json(prompt: str, max_tokens: int = 1500) -> dict | None:
     """Free alternative: Google Gemini (free API key, no card). Research comes from the news search results in the prompt."""
     for model in GEMINI_MODELS:
-        try:
-            r = _session.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                              params={"key": GEMINI_API_KEY}, timeout=90,
-                              json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                                    "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4,
-                                                         "responseMimeType": "application/json"}})
+        for attempt in range(2):
+            try:
+                r = _session.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                  params={"key": GEMINI_API_KEY}, timeout=120,
+                                  json={"contents": [{"role": "user", "parts": [{"text": prompt + "\n\nReturn ONLY valid, complete JSON."}]}],
+                                        "generationConfig": {"maxOutputTokens": 8192, "temperature": 0.3,
+                                                             "responseMimeType": "application/json"}})
+            except Exception as exc:
+                log.warning("Gemini call failed: %s", exc)
+                continue
             if r.status_code in (404, 429, 403):     # model not found / not in the free tier - try the next one
                 log.info("Gemini %s not usable (HTTP %s), trying next model", model, r.status_code)
-                continue
+                break
             if r.status_code != 200:
                 log.warning("Gemini %s HTTP %s: %s", model, r.status_code, r.text[:200])
                 return None
             parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts)
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             m = re.search(r"\{.*\}", text, re.S)
-            return json.loads(m.group(0)) if m else None
-        except Exception as exc:
-            log.warning("Gemini call failed: %s", exc)
-            return None
-    log.warning("No Gemini model name worked - set GEMINI_MODEL in pipeline.yml")
+            if m:
+                try:
+                    return json.loads(m.group(0))
+                except json.JSONDecodeError:
+                    log.info("Gemini returned incomplete JSON (attempt %d)", attempt + 1)
     return None
 
 
