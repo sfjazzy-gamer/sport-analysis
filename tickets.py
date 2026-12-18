@@ -14,11 +14,13 @@ import os
 import time
 from datetime import datetime
 
-from sa_core import DATA, WAT, log, read_json, write_json
+from sa_core import DATA, DEPLOY, WAT, log, read_json, write_json
 
 TICKETS_LOG = DATA / "tickets_log.json"
 PICKS_LOG = DATA / "picks_log.json"          # every selection the AI recommended, with its price then and at kickoff
 PERF_FILE = DATA / "market_perf.json"
+RESULTS_FILE = DATA / "ticket_results.json"  # every 2-odds / 10-odds ticket shown, kept until 48 h after its last game
+KEEP_AFTER_S = 48 * 3600
 BRIEFING_FILE = DATA / "briefing_cache.json"
 
 MARKETS = {
@@ -272,6 +274,66 @@ def update_track_record(tickets_now: dict, history: dict, now: datetime) -> dict
 
 
 # ---------------------------------------------------------------------------
+# Results of every ticket the page has shown (kept 48 hours after its last game)
+# ---------------------------------------------------------------------------
+def update_ticket_results(tickets_now: dict, history: dict, now: datetime) -> dict:
+    ts = now.timestamp()
+    stamp = now.astimezone(WAT).strftime("%d %b %H:%M")
+    store = read_json(RESULTS_FILE, {"items": {}}) or {"items": {}}
+    items = store["items"]
+    for book, by_t in tickets_now.items():
+        for target, tlist in by_t.items():
+            for rank, t in enumerate(tlist, 1):
+                sig = f"{book}|{target}|" + ",".join(sorted(f"{l['fixture_id']}:{l['market']}" for l in t["legs"]))
+                if sig in items:
+                    items[sig]["last_shown"] = stamp
+                    continue
+                items[sig] = {"book": book, "target": target, "rank": rank, "first_shown": stamp, "first_ts": ts,
+                              "last_shown": stamp, "total_odds": t["total_odds"], "win_prob": t["win_prob"],
+                              "legs": [{k: l.get(k) for k in ("fixture_id", "match", "league", "kickoff", "kickoff_wat",
+                                                              "market", "label", "odds", "prob")} for l in t["legs"]]}
+    for it in items.values():
+        states = []
+        for l in it["legs"]:
+            r = history.get(l["fixture_id"]) or {}
+            if r.get("status") == "void":
+                l["state"] = "void"
+            elif r.get("status") == "resolved" and str(r.get("goals_h", "")).strip() != "":
+                h, a = int(r["goals_h"]), int(r["goals_a"])
+                l["score"] = f"{h}-{a}"
+                l["state"] = "won" if MARKETS[l["market"]][2](h, a) else "lost"
+            elif l.get("kickoff") and l["kickoff"] <= ts:
+                l["state"] = "playing" if ts - l["kickoff"] < 2.5 * 3600 else "awaiting"
+            else:
+                l["state"] = "pending"
+            states.append(l["state"])
+        if "lost" in states:
+            it["status"] = "lost"
+        elif all(s_ == "won" for s_ in states):
+            it["status"] = "won"
+        elif all(s_ in ("won", "void") for s_ in states):
+            it["status"] = "won" if any(s_ == "won" for s_ in states) else "void"
+        else:
+            it["status"] = "pending"
+        if it["status"] == "won":
+            it["paid_odds"] = round(math.prod(l["odds"] for l in it["legs"] if l["state"] == "won"), 2)
+    # clear a ticket 48 hours after its last game kicked off
+    store["items"] = {k: v for k, v in items.items()
+                      if max((l.get("kickoff") or v["first_ts"]) for l in v["legs"]) + KEEP_AFTER_S > ts}
+    write_json(RESULTS_FILE, store)
+    out = sorted(store["items"].values(), key=lambda v: (-v["first_ts"], v["rank"]))
+    summary = {}
+    for v in out:
+        s_ = summary.setdefault(f"{v['book']}|{v['target']}", {"won": 0, "lost": 0, "pending": 0, "void": 0})
+        s_[v["status"]] += 1
+    public = {"updated": stamp, "summary": summary,
+              "tickets": [{k: v[k] for k in v if k != "first_ts"} for v in out]}
+    DEPLOY.mkdir(exist_ok=True)
+    write_json(DEPLOY / "ticket_results.json", public)
+    return public
+
+
+# ---------------------------------------------------------------------------
 # Odds movement after each pick (closing-line value) and per-market performance
 # ---------------------------------------------------------------------------
 def _price_now(f: dict, book: str, mk: str):
@@ -416,6 +478,10 @@ def build_all(fixtures: list, history: dict, stats: dict, now: datetime, claude_
               for f in sorted(fixtures, key=lambda f: -f["max_drop"])[:8] if f["max_drop"] >= 3]
     briefing = ai_briefing(picks, tickets, movers, stats, claude_fn)
     track = update_track_record(tickets, history, now)
+    try:
+        update_ticket_results(tickets, history, now)
+    except Exception as exc:
+        log.warning("Ticket results failed: %s", exc)
     try:
         perf = update_picks_log(picks, tickets, fixtures, history, now)
         track["performance"] = {k: v for k, v in perf.items() if k != "recent"}

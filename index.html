@@ -130,6 +130,9 @@ td.best .cur{color:var(--green)}td.na{color:var(--muted)}
 .ck button.go,.addm button{border:0;background:var(--teal);color:#fff;border-radius:10px;padding:10px 14px;font:inherit;font-weight:700;cursor:pointer}
 .addm{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}.addm button{padding:5px 9px;font-size:12px;background:var(--tealsoft);color:var(--teal)}
 .addm button.on{background:var(--teal);color:#fff}
+.st{display:inline-block;min-width:22px;text-align:center;font-weight:800}
+.st.won{color:var(--green)}.st.lost{color:var(--red)}.st.void,.st.pending,.st.playing,.st.awaiting{color:var(--muted)}
+.tk.won{border-color:var(--green)}.tk.lost{opacity:.85}
 .alt{font-size:12.5px;color:var(--muted);margin-top:3px}
 .leg .m{font-weight:700}.leg .o{font-weight:800;font-family:"Bricolage Grotesque",sans-serif;font-size:15px}
 
@@ -189,6 +192,10 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 14px 30p
   <section class="vw" id="v-picks"></section>
   <section class="vw" id="v-tickets">
     <div class="controls">
+      <div class="tabs" id="tkMode">
+        <button class="tab" data-m="now" aria-selected="true">Current tickets</button>
+        <button class="tab" data-m="res" aria-selected="false">Results (last 48 h)</button>
+      </div>
       <div class="tabs" id="tkBooks"></div>
       <div class="tabs" id="tkTarget">
         <button class="tab" data-t="2" aria-selected="true">About 2.00 odds</button>
@@ -272,10 +279,11 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
 
   function load() {
     Promise.all([get("odds.json"), get("analysis.json").catch(function () { return {}; }), get("model_stats.json").catch(function () { return {}; }),
-                 get("tickets.json").catch(function () { return {}; }), get("track_record.json").catch(function () { return {}; })])
+                 get("tickets.json").catch(function () { return {}; }), get("track_record.json").catch(function () { return {}; }),
+                 get("ticket_results.json").catch(function () { return {}; })])
       .then(function (r) {
         D.meta = r[0].meta || {}; D.insights = (r[1] && r[1].insights) || {}; D.stats = r[2] || {};
-        D.tix = r[3] || {}; D.track = r[4] || {};
+        D.tix = r[3] || {}; D.track = r[4] || {}; D.res = r[5] || {};
         picksView(); ticketsView(); trackView();
         var now = Date.now() / 1000;
         D.fixtures = (r[0].fixtures || []).filter(function (f) { return f.kickoff > now; });
@@ -520,8 +528,36 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     $("v-picks").innerHTML = h;
   }
 
-  var TK = { book: null, t: "2" };
+  var TK = { book: null, t: "2", mode: "now", more: 30 };
+  var STATE = { won: ["✓", "Won"], lost: ["✗", "Lost"], void: ["–", "Void"], pending: ["⏳", "Not started"], playing: ["▶", "Playing"], awaiting: ["…", "Waiting for result"] };
+  function resultsView() {
+    var all = (D.res || {}).tickets || [];
+    var books = []; all.forEach(function (t) { if (books.indexOf(t.book) < 0) books.push(t.book); });
+    if (!TK.book || books.indexOf(TK.book) < 0) TK.book = books[0] || null;
+    $("tkBooks").innerHTML = books.map(function (b) { return '<button class="tab" data-b="' + b + '" aria-selected="' + (b === TK.book) + '">' + esc(NAMES[b] || b) + "</button>"; }).join("");
+    var list = all.filter(function (t) { return t.book === TK.book && t.target === TK.t; });
+    if (!list.length) { $("tkList").innerHTML = '<div class="empty">No ticket results yet. Every ticket shown on this page is saved here and checked game by game as results come in. Each one clears 48 hours after its last game.</div>'; return; }
+    var c = { won: 0, lost: 0, pending: 0, void: 0 }, profit = 0, settled = 0;
+    list.forEach(function (t) { c[t.status] = (c[t.status] || 0) + 1; if (t.status === "won") { profit += (t.paid_odds || t.total_odds) - 1; settled++; } else if (t.status === "lost") { profit -= 1; settled++; } });
+    var h = '<div class="stbox"><div><b class="gd">' + c.won + '</b>won</div><div><b class="bd2">' + c.lost + "</b>lost</div><div><b>" + c.pending + "</b>still running</div>" +
+      "<div><b>" + (settled ? (profit >= 0 ? "+" : "") + Math.round(profit * 100) : "–") + "</b>₦ profit if ₦100 on each settled ticket</div></div>" +
+      '<p class="sum">Every ' + (TK.t === "2" ? "2-odds" : "10-odds") + " ticket the AI showed for " + esc(NAMES[TK.book] || TK.book) + ", newest first, with each game's result. Updated " + esc(D.res.updated || "") + " WAT.</p>";
+    h += list.slice(0, TK.more).map(function (t) {
+      var pillc = t.status === "won" ? "green" : t.status === "lost" ? "red" : "";
+      return '<article class="tk ' + t.status + '"><div class="hd"><div><b>Ticket ' + t.rank + "</b> · shown " + esc(t.first_shown) + " WAT</div><div>" +
+        '<span class="pill ' + pillc + '">' + (t.status === "won" ? "WON" : t.status === "lost" ? "LOST" : t.status === "void" ? "VOID" : "RUNNING") + "</span>" +
+        '<span class="pill">Total odds ' + odd(t.total_odds) + '</span><span class="pill">AI win chance ' + pct(t.win_prob, 1) + "</span></div></div>" +
+        t.legs.map(function (l) {
+          var stt = STATE[l.state || "pending"] || STATE.pending;
+          return '<div class="leg"><div><div class="m"><span class="st ' + (l.state || "pending") + '">' + stt[0] + "</span> " + esc(l.match) + '</div><div class="meta">' + esc(l.kickoff_wat) + " · " + esc(l.label) +
+            " · " + (l.score ? "<b>FT " + esc(l.score) + "</b> · " : "") + stt[1] + '</div></div><div class="meta">' + pct(l.prob) + '</div><div class="o">' + odd(l.odds) + "</div></div>";
+        }).join("") + "</article>";
+    }).join("");
+    if (list.length > TK.more) h += '<button class="drawer-btn" id="tkMore">Show more (' + (list.length - TK.more) + " more)</button>";
+    $("tkList").innerHTML = h;
+  }
   function ticketsView() {
+    if (TK.mode === "res") return resultsView();
     var all = (D.tix || {}).tickets || {}, books = Object.keys(all);
     if (!TK.book || books.indexOf(TK.book) < 0) TK.book = books[0] || null;
     $("tkBooks").innerHTML = books.map(function (b) { return '<button class="tab" data-b="' + b + '" aria-selected="' + (b === TK.book) + '">' + esc(NAMES[b] || b) + "</button>"; }).join("");
@@ -536,7 +572,12 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
         }).join("") + '<div class="meta">Expected return per ₦100: ₦' + Math.round((1 + t.ev) * 100) + " (below ₦100 means the bookmaker's margin outweighs the edge)</div></article>";
     }).join("");
   }
-  $("tkBooks").addEventListener("click", function (e) { var b = e.target.closest(".tab"); if (!b) return; TK.book = b.getAttribute("data-b"); ticketsView(); });
+  $("tkBooks").addEventListener("click", function (e) { var b = e.target.closest(".tab"); if (!b) return; TK.book = b.getAttribute("data-b"); TK.more = 30; ticketsView(); });
+  $("tkMode").addEventListener("click", function (e) {
+    var b = e.target.closest(".tab"); if (!b) return; TK.mode = b.getAttribute("data-m"); TK.more = 30;
+    Array.prototype.forEach.call(this.children, function (x) { x.setAttribute("aria-selected", x === b); }); ticketsView();
+  });
+  $("tkList").addEventListener("click", function (e) { if (e.target.id === "tkMore") { TK.more += 30; ticketsView(); } });
   $("tkTarget").addEventListener("click", function (e) {
     var b = e.target.closest(".tab"); if (!b) return; TK.t = b.getAttribute("data-t");
     Array.prototype.forEach.call(this.children, function (x) { x.setAttribute("aria-selected", x === b); }); ticketsView();
