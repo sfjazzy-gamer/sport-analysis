@@ -739,7 +739,9 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
 
   // ---------- Check my ticket ----------
   var CK = [];   // [{fixture_id, market, match, label}]
-  var CKM = [["1", "1"], ["x", "X"], ["2", "2"], ["1X", "1X"], ["X2", "X2"], ["12", "12"], ["O25", "Over 2.5"], ["U25", "Under 2.5"], ["GG", "GG"], ["NG", "NG"]];
+  var CKM = [["1", "1"], ["x", "X"], ["2", "2"], ["1X", "1X"], ["X2", "X2"], ["12", "12"], ["O15", "Over 1.5"], ["U15", "Under 1.5"], ["O25", "Over 2.5"], ["U25", "Under 2.5"],
+    ["O35", "Over 3.5"], ["U35", "Under 3.5"], ["GG", "GG"], ["NG", "NG"], ["HO05", "Home scores"], ["AO05", "Away scores"],
+    ["HO15", "Home 2+ goals"], ["AO15", "Away 2+ goals"], ["H-1.5", "Home by 2+"], ["A-1.5", "Away by 2+"], ["ODD", "Odd goals"], ["EVEN", "Even goals"]];
   function ckSel() {
     $("ckSel").innerHTML = CK.length ? CK.map(function (l, i) { return '<div class="leg"><div><div class="m">' + esc(l.match) + '</div><div class="meta">' + esc(l.label) + '</div></div><div></div><div><button class="drawer-btn" data-rm="' + i + '" style="margin:0;padding:4px 10px">✕</button></div></div>'; }).join("") : '<div class="sum">No games added yet.</div>';
   }

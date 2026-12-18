@@ -13,6 +13,14 @@ const TL_MARKETS = [
     '1' => 'Home win', 'x' => 'Draw', '2' => 'Away win', '1X' => 'Home or draw (1X)', 'X2' => 'Draw or away (X2)',
     '12' => 'Home or away (12)', 'O25' => 'Over 2.5 goals', 'U25' => 'Under 2.5 goals',
     'GG' => 'Both teams score (GG)', 'NG' => 'Not both score (NG)',
+    'O15' => 'Over 1.5 goals', 'U15' => 'Under 1.5 goals', 'O35' => 'Over 3.5 goals', 'U35' => 'Under 3.5 goals',
+    'O45' => 'Over 4.5 goals', 'U45' => 'Under 4.5 goals',
+    'HO05' => 'Home team over 0.5 goals', 'HU05' => 'Home team under 0.5 goals', 'HO15' => 'Home team over 1.5 goals',
+    'HU15' => 'Home team under 1.5 goals', 'HO25' => 'Home team over 2.5 goals', 'HU25' => 'Home team under 2.5 goals',
+    'AO05' => 'Away team over 0.5 goals', 'AU05' => 'Away team under 0.5 goals', 'AO15' => 'Away team over 1.5 goals',
+    'AU15' => 'Away team under 1.5 goals', 'AO25' => 'Away team over 2.5 goals', 'AU25' => 'Away team under 2.5 goals',
+    'H-1.5' => 'Home win by 2+ (handicap -1.5)', 'A+1.5' => 'Away +1.5 handicap', 'A-1.5' => 'Away win by 2+ (handicap -1.5)',
+    'H+1.5' => 'Home +1.5 handicap', 'ODD' => 'Odd number of goals', 'EVEN' => 'Even number of goals',
 ];
 
 function tl_load(string $f): array
@@ -55,6 +63,7 @@ function tl_prob(array $fx, string $mk, ?float $line = null, ?float $odds = null
 {
     $m = $fx['model'] ?? null;
     if (!$m) { return null; }
+    if (isset($m['x_' . $mk])) { return (float) $m['x_' . $mk]; }     // extra markets priced by the AI
     switch ($mk) {
         case '1': return $m['p1'];
         case 'x': return $m['px'];
@@ -94,9 +103,19 @@ function tl_sporty_market(string $mid, string $oid, string $spec): array
     if ($mid === '29') { return [['74' => 'GG', '76' => 'NG'][$oid] ?? null, null]; }
     if ($mid === '18' && preg_match('/total=([0-9.]+)/', $spec, $mm)) {
         $line = (float) $mm[1];
-        if (abs($line - 2.5) < 0.01) { return [['12' => 'O25', '13' => 'U25'][$oid] ?? null, null]; }
+        $tag = ['1.5' => '15', '2.5' => '25', '3.5' => '35', '4.5' => '45'][$mm[1]] ?? null;
+        if ($tag) { return [(['12' => 'O', '13' => 'U'][$oid] ?? '') . $tag ?: null, null]; }
         return [['12' => 'OVER', '13' => 'UNDER'][$oid] ?? null, $line];
     }
+    if (($mid === '19' || $mid === '20') && preg_match('/total=(0\.5|1\.5|2\.5)$/', $spec, $mm)) {
+        $ou = ['12' => 'O', '13' => 'U'][$oid] ?? null;
+        return [$ou ? ($mid === '19' ? 'H' : 'A') . $ou . str_replace('.', '', $mm[1]) : null, null];
+    }
+    if ($mid === '16' && ($spec === 'hcp=-1.5' || $spec === 'hcp=1.5')) {
+        $map = $spec === 'hcp=-1.5' ? ['1714' => 'H-1.5', '1715' => 'A+1.5'] : ['1714' => 'H+1.5', '1715' => 'A-1.5'];
+        return [$map[$oid] ?? null, null];
+    }
+    if ($mid === '26') { return [['70' => 'ODD', '72' => 'EVEN'][$oid] ?? null, null]; }
     return [null, null];
 }
 

@@ -36,6 +36,29 @@ MARKETS = {
     "GG": ("Both teams score (GG)", lambda m: m["btts"], lambda h, a: h > 0 and a > 0),
     "NG": ("Not both score (NG)", lambda m: 1 - m["btts"], lambda h, a: h == 0 or a == 0),
 }
+
+
+def _px(key):
+    return lambda m: m.get("x_" + key)
+
+
+# extra markets priced from the AI's expected score (see hourly_runner.extra_market_probs)
+EXTRA_MARKETS = {
+    "O15": ("Over 1.5 goals", lambda h, a: h + a >= 2), "U15": ("Under 1.5 goals", lambda h, a: h + a <= 1),
+    "O35": ("Over 3.5 goals", lambda h, a: h + a >= 4), "U35": ("Under 3.5 goals", lambda h, a: h + a <= 3),
+    "O45": ("Over 4.5 goals", lambda h, a: h + a >= 5), "U45": ("Under 4.5 goals", lambda h, a: h + a <= 4),
+    "HO05": ("Home team over 0.5 goals", lambda h, a: h >= 1), "HU05": ("Home team under 0.5 goals", lambda h, a: h == 0),
+    "HO15": ("Home team over 1.5 goals", lambda h, a: h >= 2), "HU15": ("Home team under 1.5 goals", lambda h, a: h <= 1),
+    "HO25": ("Home team over 2.5 goals", lambda h, a: h >= 3), "HU25": ("Home team under 2.5 goals", lambda h, a: h <= 2),
+    "AO05": ("Away team over 0.5 goals", lambda h, a: a >= 1), "AU05": ("Away team under 0.5 goals", lambda h, a: a == 0),
+    "AO15": ("Away team over 1.5 goals", lambda h, a: a >= 2), "AU15": ("Away team under 1.5 goals", lambda h, a: a <= 1),
+    "AO25": ("Away team over 2.5 goals", lambda h, a: a >= 3), "AU25": ("Away team under 2.5 goals", lambda h, a: a <= 2),
+    "H-1.5": ("Home win by 2+ (handicap -1.5)", lambda h, a: h - a >= 2), "A+1.5": ("Away +1.5 handicap", lambda h, a: h - a <= 1),
+    "A-1.5": ("Away win by 2+ (handicap -1.5)", lambda h, a: a - h >= 2), "H+1.5": ("Home +1.5 handicap", lambda h, a: a - h <= 1),
+    "ODD": ("Odd number of goals", lambda h, a: (h + a) % 2 == 1), "EVEN": ("Even number of goals", lambda h, a: (h + a) % 2 == 0),
+}
+for _k, (_lab, _settle) in EXTRA_MARKETS.items():
+    MARKETS[_k] = (_lab, _px(_k), _settle)
 TARGETS = {"2": {"lo": 1.85, "hi": 2.30, "min_p": 0.55, "legs": (2, 4), "reuse": 2},
            "10": {"lo": 8.5, "hi": 12.5, "min_p": 0.42, "legs": (3, 7), "reuse": 3}}
 BOOKS_ORDER = ["sportybet", "bet9ja", "betking", "betano"]
@@ -68,6 +91,8 @@ def selections(fixtures: list, book: str, now: float, min_p: float) -> list:
             if not o or not (1.12 <= o <= 4.0):
                 continue
             p = pf(m)
+            if p is None:
+                continue
             if p < min_p:
                 continue
             ev = p * o - 1
@@ -147,6 +172,8 @@ def best_picks(fixtures: list, now: float, n: int = 10) -> list:
                 continue
             o, b = max(prices)
             p = pf(m)
+            if p is None:
+                continue
             if p < 0.55 or o < 1.2:
                 continue
             opts.append((p * o - 1, p, mk, label, o, b))
@@ -197,6 +224,8 @@ def recommended(fixtures: list, now: float) -> list:
                 continue
             b, o = max(prices.items(), key=lambda kv: kv[1])
             p = pf(m)
+            if p is None:
+                continue
             opts.append({"mk": mk, "label": label, "p": p, "o": o, "b": b, "ev": p * o - 1, "prices": prices})
         # only outcomes the AI rates as LIKELY (70%+), at a price that is not clearly worse than fair,
         # and not so short that it is worthless on a ticket

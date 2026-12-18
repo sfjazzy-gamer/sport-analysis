@@ -95,7 +95,12 @@ def price(v):
     return p if 1.01 <= p <= 1000 else None
 
 
-EXTRA_KEYS = ("1X", "12", "X2", "O25", "U25", "GG", "NG")
+EXTRA_KEYS = ("1X", "12", "X2", "O25", "U25", "GG", "NG",
+              "O15", "U15", "O35", "U35", "O45", "U45", "HO05", "HU05", "HO15", "HU15", "HO25", "HU25",
+              "AO05", "AU05", "AO15", "AU15", "AO25", "AU25", "H-1.5", "A+1.5", "A-1.5", "H+1.5", "ODD", "EVEN")
+# SportyBet market ids -> tracker keys (totals by line, team totals, Asian handicap +-1.5, odd/even)
+SB_TOTAL_LINES = {"total=1.5": "15", "total=2.5": "25", "total=3.5": "35", "total=4.5": "45"}
+SB_TEAM_LINES = {"total=0.5": "05", "total=1.5": "15", "total=2.5": "25"}
 
 
 def event(eid, home, away, league, country, kickoff: datetime, o1, ox, o2, extra: dict | None = None):
@@ -137,7 +142,7 @@ def parse_time(v) -> datetime | None:
 def fetch_sportybet() -> list:
     out, total = [], None
     base = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1"
-            "&marketId=1%2C18%2C10%2C29&pageSize=100&todayGames=false")
+            "&marketId=1%2C18%2C10%2C29%2C19%2C20%2C16%2C26&pageSize=100&todayGames=false")
     hdr = {"Referer": "https://www.sportybet.com/ng/sport/football", "Accept": "application/json"}
     for page in range(1, 31):
         r = http_get(f"{base}&pageNum={page}&_t={int(time.time() * 1000)}", headers=hdr)
@@ -166,8 +171,24 @@ def fetch_sportybet() -> list:
                             k = {"9": "1X", "10": "12", "11": "X2"}.get(oid)
                             if k:
                                 extra[k] = oc.get("odds")
-                        elif mid == "18" and spec == "total=2.5":
-                            k = {"12": "O25", "13": "U25"}.get(oid)
+                        elif mid == "18" and spec in SB_TOTAL_LINES:
+                            k = {"12": "O", "13": "U"}.get(oid)
+                            if k:
+                                extra[k + SB_TOTAL_LINES[spec]] = oc.get("odds")
+                        elif mid in ("19", "20") and spec in SB_TEAM_LINES:
+                            k = {"12": "O", "13": "U"}.get(oid)
+                            if k:
+                                extra[("H" if mid == "19" else "A") + k + SB_TEAM_LINES[spec]] = oc.get("odds")
+                        elif mid == "16" and spec in ("hcp=-1.5", "hcp=1.5"):
+                            # outcome 1714 = home with the handicap, 1715 = away with the opposite handicap
+                            if spec == "hcp=-1.5":
+                                k = {"1714": "H-1.5", "1715": "A+1.5"}.get(oid)
+                            else:
+                                k = {"1714": "H+1.5", "1715": "A-1.5"}.get(oid)
+                            if k:
+                                extra[k] = oc.get("odds")
+                        elif mid == "26":
+                            k = {"70": "ODD", "72": "EVEN"}.get(oid)
                             if k:
                                 extra[k] = oc.get("odds")
                         elif mid == "29":
@@ -1055,6 +1076,51 @@ def build_insights(fixtures: list, now: datetime) -> dict:
     return cache
 
 
+def _matrix(lh: float, la: float, rho: float = -0.06, maxg: int = 10) -> np.ndarray:
+    return score_matrix(lh, la, rho, maxg)
+
+
+def extra_market_probs(goals: dict, fin: dict, books: dict, w_model: float) -> dict:
+    """Chances for the extra markets (other goal lines, team goals, +-1.5 handicaps, odd/even).
+    The AI's expected score is first scaled so its Over 2.5 chance equals the final Over 2.5 chance, then each market
+    is read off the score grid and blended with the bookmakers' fair price for that market (when both sides are listed)."""
+    lh, la = float(goals["xg_home"]), float(goals["xg_away"])
+    if lh <= 0 or la <= 0:
+        return {}
+    target = fin.get("o25")
+    tot = np.add.outer(np.arange(11), np.arange(11))
+    k = 1.0
+    if target:
+        lo, hi = 0.3, 3.0
+        for _ in range(30):                   # find the scale that reproduces the final Over 2.5 chance
+            k = (lo + hi) / 2
+            if _matrix(lh * k, la * k)[tot >= 3].sum() < target:
+                lo = k
+            else:
+                hi = k
+    m = _matrix(lh * k, la * k)
+    h = np.arange(11)[:, None] + np.zeros((1, 11), dtype=int)
+    a = np.zeros((11, 1), dtype=int) + np.arange(11)[None, :]
+    P = lambda mask: float(m[mask].sum())
+    mp = {"O15": P(tot >= 2), "O35": P(tot >= 4), "O45": P(tot >= 5),
+          "HO05": P(h >= 1), "HO15": P(h >= 2), "HO25": P(h >= 3), "AO05": P(a >= 1), "AO15": P(a >= 2), "AO25": P(a >= 3),
+          "H-1.5": P(h - a >= 2), "A-1.5": P(a - h >= 2), "ODD": P(tot % 2 == 1)}
+    pairs = {"O15": "U15", "O35": "U35", "O45": "U45", "HO05": "HU05", "HO15": "HU15", "HO25": "HU25", "AO05": "AU05",
+             "AO15": "AU15", "AO25": "AU25", "H-1.5": "A+1.5", "A-1.5": "H+1.5", "ODD": "EVEN"}
+    out = {}
+    for a_key, b_key in pairs.items():
+        pm = mp[a_key]
+        fair = []
+        for bk in books.values():
+            ex = bk.get("extra") or {}
+            if ex.get(a_key) and ex.get(b_key):
+                fair.append((1 / ex[a_key]) / (1 / ex[a_key] + 1 / ex[b_key]))
+        p = w_model * pm + (1 - w_model) * (sum(fair) / len(fair)) if fair else pm
+        p = min(0.995, max(0.005, p))
+        out["x_" + a_key], out["x_" + b_key] = round(p, 4), round(1 - p, 4)
+    return out
+
+
 BLEND_FILE = DATA / "blend_weights.json"
 BLEND_MIN_MATCHES = 300
 
@@ -1326,6 +1392,11 @@ def main() -> int:
                 if note:
                     fx["lineup_note"] = note
             fx["model"] = {k: round(v, 4) for k, v in fin.items()}
+            if fx.get("goals"):
+                try:
+                    fx["model"].update(extra_market_probs(fx["goals"], fin, books, BW["o25"]))
+                except Exception as exc:
+                    log.debug("extra markets failed: %s", exc)
         # value edge vs best available price
         probs = fx["model"] or {"p1": mkt["p1"], "px": mkt["px"], "p2": mkt["p2"]}
         edges = {k: probs[pk] * best[k]["odd"] - 1 for k, pk in (("1", "p1"), ("x", "px"), ("2", "p2"))}

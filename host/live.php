@@ -284,12 +284,18 @@ foreach ($base as $fx) {
         $h = $e['hg'];
         $a = $e['ag'];
         $okMap = ['1' => $h > $a, 'x' => $h === $a, '2' => $a > $h, '1X' => $h >= $a, 'X2' => $a >= $h, '12' => $h !== $a,
-                  'O25' => $h + $a >= 3, 'U25' => $h + $a <= 2, 'GG' => $h > 0 && $a > 0, 'NG' => !($h > 0 && $a > 0)];
+                  'O25' => $h + $a >= 3, 'U25' => $h + $a <= 2, 'GG' => $h > 0 && $a > 0, 'NG' => !($h > 0 && $a > 0),
+                  'O15' => $h + $a >= 2, 'U15' => $h + $a <= 1, 'O35' => $h + $a >= 4, 'U35' => $h + $a <= 3, 'O45' => $h + $a >= 5,
+                  'U45' => $h + $a <= 4, 'HO05' => $h >= 1, 'HU05' => $h === 0, 'HO15' => $h >= 2, 'HU15' => $h <= 1, 'HO25' => $h >= 3,
+                  'HU25' => $h <= 2, 'AO05' => $a >= 1, 'AU05' => $a === 0, 'AO15' => $a >= 2, 'AU15' => $a <= 1, 'AO25' => $a >= 3,
+                  'AU25' => $a <= 2, 'H-1.5' => $h - $a >= 2, 'A+1.5' => $h - $a <= 1, 'A-1.5' => $a - $h >= 2, 'H+1.5' => $a - $h <= 1,
+                  'ODD' => ($h + $a) % 2 === 1, 'EVEN' => ($h + $a) % 2 === 0];
         $now_ok = $okMap[$mk] ?? null;
         $p = null;
         if ($live) {
             $pMap = ['1' => $live['p1'], 'x' => $live['px'], '2' => $live['p2'], '1X' => $live['p1'] + $live['px'], 'X2' => $live['px'] + $live['p2'],
-                     '12' => $live['p1'] + $live['p2'], 'O25' => $live['o25'], 'U25' => 1 - $live['o25'], 'GG' => $live['btts'], 'NG' => 1 - $live['btts']];
+                     '12' => $live['p1'] + $live['p2'], 'O25' => $live['o25'], 'U25' => 1 - $live['o25'], 'GG' => $live['btts'], 'NG' => 1 - $live['btts'],
+                     'O15' => $live['o15'], 'U15' => 1 - $live['o15'], 'O35' => $live['o35'], 'U35' => 1 - $live['o35']];
             $p = $pMap[$mk] ?? null;
         }
         $sel[] = ['label' => $label, 'market' => $mk, 'on' => array_values(array_unique($where)), 'winning_now' => $now_ok,
