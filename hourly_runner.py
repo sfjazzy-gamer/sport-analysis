@@ -1199,7 +1199,7 @@ def main() -> int:
 
         # statistics + model
         special = is_special_side(f"{fx['league']} {fx['country']}")   # women / youth / reserve competitions
-        match = match_fixture_to_teams(fb, fx["home"], fx["away"], active_after) if fb and not special else None
+        match = match_fixture_to_teams(fb, fx["home"], fx["away"], active_after, fx.get("country")) if fb and not special else None
         if match:
             hk, ak = team_key(match["country"], match["home"]), team_key(match["country"], match["away"])
             x = fb.features(hk, ak)

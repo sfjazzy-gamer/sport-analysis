@@ -502,28 +502,60 @@ def build_state(df: pd.DataFrame) -> FeatureBuilder:
     return fb
 
 
-def match_fixture_to_teams(fb: FeatureBuilder, home: str, away: str, active_after=None) -> dict | None:
-    """Find the football-data identities of a bookmaker fixture (both teams in the same country pool)."""
+COUNTRY_ALIASES = {"united states": "USA", "usa": "USA", "korea republic": "South Korea", "republic of korea": "South Korea",
+                   "czechia": "Czech Republic", "turkiye": "Turkey", "uae": "United Arab Emirates", "holland": "Netherlands"}
+
+
+def _pool_for(country: str | None, pools) -> str | None:
+    if not country:
+        return None
+    c = str(country).strip()
+    c = COUNTRY_ALIASES.get(c.lower(), c)
+    for p in pools:
+        if p.lower() == c.lower():
+            return p
+    return None
+
+
+def match_fixture_to_teams(fb: FeatureBuilder, home: str, away: str, active_after=None, country: str | None = None) -> dict | None:
+    """Find the history identities of a bookmaker fixture. Safeguards against clubs with similar names:
+    * a club is identified by country + name, and both teams must be found in the SAME country
+    * if the bookmaker says which country the match is in, only that country's clubs are considered
+    * both names must be at least 82 % similar, and the two teams must be different clubs
+    * if another club in that country is almost as close a match as the best one (e.g. 'Sporting' vs 'Sporting Gijon'),
+      the match is treated as uncertain and no statistics are used - better 'no stats' than the wrong team's stats
+    * women's, youth, reserve and B teams are never matched to the senior side"""
     if is_special_side(home) or is_special_side(away):
         return None
     nh, na = norm_team(home), norm_team(away)
+    only = _pool_for(country, fb.pool_teams.keys())
     best = None
-    for country, teams in fb.pool_teams.items():
-        bh = (0.0, None)
-        ba = (0.0, None)
+    for pool, teams in fb.pool_teams.items():
+        if only and pool != only:
+            continue
+        cands_h, cands_a = [], []
         for t in teams:
-            if active_after is not None and fb.last_seen.get((country, t)) is not None and fb.last_seen[(country, t)] < active_after:
+            if active_after is not None and fb.last_seen.get((pool, t)) is not None and fb.last_seen[(pool, t)] < active_after:
                 continue
             nt = norm_team(t)
-            sh = name_sim(nh, nt)
-            if sh > bh[0]:
-                bh = (sh, t)
-            sa = name_sim(na, nt)
-            if sa > ba[0]:
-                ba = (sa, t)
-        score = min(bh[0], ba[0])
-        if bh[1] and ba[1] and bh[1] != ba[1] and score >= 0.82 and (best is None or score > best["score"]):
-            best = {"score": round(score, 3), "country": country, "home": bh[1], "away": ba[1]}
+            cands_h.append((name_sim(nh, nt), nt == nh, t))
+            cands_a.append((name_sim(na, nt), nt == na, t))
+        if not cands_h:
+            continue
+        cands_h.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        cands_a.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        (sh, exh, th), (sa, exa, ta) = cands_h[0], cands_a[0]
+        if not th or not ta or th == ta or min(sh, sa) < 0.82:
+            continue
+
+        def ambiguous(c, exact):
+            return (not exact) and len(c) > 1 and c[1][0] >= c[0][0] - 0.03 and c[1][2] != c[0][2]
+        if ambiguous(cands_h, exh) or ambiguous(cands_a, exa):
+            log.debug("Ambiguous team names skipped: %s vs %s", home, away)
+            continue
+        score = min(sh, sa)
+        if best is None or score > best["score"]:
+            best = {"score": round(score, 3), "country": pool, "home": th, "away": ta}
     return best
 
 
