@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from datetime import datetime
 
@@ -269,7 +270,8 @@ def rule_briefing(picks: list, tickets: dict) -> dict:
 
 def ai_briefing(picks: list, tickets: dict, movers: list, stats: dict, claude_fn) -> dict:
     cache = read_json(BRIEFING_FILE, {}) or {}
-    if cache.get("briefing") and time.time() - cache.get("ts", 0) < 3 * 3600:
+    every_h = float(os.getenv("BRIEFING_EVERY_HOURS", "3"))
+    if cache.get("briefing") and time.time() - cache.get("ts", 0) < every_h * 3600:
         return cache["briefing"]
     facts = {"best_single_picks": picks[:8],
              "sample_tickets": {b: {t: tl[:2] for t, tl in by_t.items()} for b, by_t in tickets.items()},

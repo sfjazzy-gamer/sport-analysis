@@ -113,10 +113,10 @@ $system = "You are the user's personal expert football betting analyst inside th
 
 $body = [
     'model' => $cfg['model'] ?? 'claude-sonnet-5-5',
-    'max_tokens' => 2000,
+    'max_tokens' => 1500,
     'system' => $system,
     'messages' => $messages,
-    'tools' => [['type' => 'web_search_20260318', 'name' => 'web_search', 'max_uses' => 5]],
+    'tools' => [['type' => 'web_search_20260318', 'name' => 'web_search', 'max_uses' => 3]],
 ];
 $ch = curl_init('https://api.anthropic.com/v1/messages');
 curl_setopt_array($ch, [

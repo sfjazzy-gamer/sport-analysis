@@ -28,9 +28,14 @@ jobs:
       SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CHAT_PASSWORD: ${{ secrets.CHAT_PASSWORD }}
-      ANTHROPIC_MODEL: claude-sonnet-5-5
+      # Budget mode (fits a $5 credit): cheap model, research twice a day, chat questions on demand
+      ANTHROPIC_MODEL: claude-haiku-5-5
+      CHAT_MODEL: claude-haiku-5-5
+      BRIEFING_EVERY_HOURS: "12"
+      INSIGHT_WEB_SEARCH: "0"
+      INSIGHT_TTL_HOURS: "12"
       DROP_THRESHOLD_PCT: "5"
-      TOP_N_INSIGHTS: "10"
+      TOP_N_INSIGHTS: "5"
 
     steps:
       - name: Check out repository

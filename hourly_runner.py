@@ -782,7 +782,8 @@ def claude_insight(facts: dict) -> dict | None:
         '"risks": ["2-4 short risk points"], "risk_level": "low|medium|high", '
         '"confidence": "low|medium|high"}\n\nFACTS:\n' + json.dumps(facts, ensure_ascii=False, default=str)
     )
-    return claude_json(prompt, web_uses=0 if SEARCH_API_KEY else 2, max_tokens=900)
+    web = 0 if SEARCH_API_KEY or os.getenv("INSIGHT_WEB_SEARCH", "1") == "0" else 2
+    return claude_json(prompt, web_uses=web, max_tokens=900)
 
 
 def rule_insight(fx: dict) -> dict:
@@ -861,7 +862,8 @@ def write_chat_files():
         def q(v):
             return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
         cfg = ("<?php\n// Written automatically by the GitHub workflow. Do not share.\nreturn [\n"
-               f"  'api_key' => {q(ANTHROPIC_API_KEY)},\n  'password' => {q(pw)},\n  'model' => {q(ANTHROPIC_MODEL)},\n];\n")
+               f"  'api_key' => {q(ANTHROPIC_API_KEY)},\n  'password' => {q(pw)},\n"
+               f"  'model' => {q(os.getenv('CHAT_MODEL', ANTHROPIC_MODEL))},\n];\n")
         (DEPLOY / "chat-config.php").write_text(cfg, encoding="utf-8")
 
 
