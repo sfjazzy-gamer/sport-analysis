@@ -1052,6 +1052,26 @@ def build_insights(fixtures: list, now: datetime) -> dict:
     return cache
 
 
+def write_live_base(fixtures: list, now: datetime) -> None:
+    """Pre-match AI numbers for matches starting in the next 30 hours, kept until 4 hours after kickoff,
+    so live.php on your hosting can follow them in play (the bookmaker lists drop a match once it starts)."""
+    f_ = DATA / "live_base.json"
+    base = read_json(f_, {}) or {}
+    ts = now.timestamp()
+    base = {k: v for k, v in base.items() if v.get("kickoff", 0) > ts - 4 * 3600}
+    for fx in fixtures:
+        if fx["kickoff"] > ts + 30 * 3600:
+            continue
+        mo = fx.get("model") or {}
+        base[fx["id"]] = {"id": fx["id"], "home": fx["home"], "away": fx["away"], "league": fx.get("league"),
+                          "country": fx.get("country"), "kickoff": fx["kickoff"], "kickoff_wat": fx.get("kickoff_wat"),
+                          "model": {k: mo.get(k) for k in ("p1", "px", "p2", "o25", "btts")} if mo else None,
+                          "market": fx.get("market"), "goals": fx.get("goals"),
+                          "market_goals": fx.get("market_goals")}
+    write_json(f_, base)
+    write_json(DEPLOY / "live_base.json", {"updated": now.isoformat(timespec="minutes"), "fixtures": list(base.values())})
+
+
 def write_manifest():
     """List of files (with checksums) that update.php on your hosting downloads from the 'site' branch."""
     files = {}
@@ -1064,7 +1084,7 @@ def write_manifest():
 def write_chat_files():
     """Copies the analyst chat (and the Bet9ja hosting reader) into deploy/; the API key goes only into
     chat-config.php on your hosting - it is never committed to GitHub."""
-    for name in ("chat.php", "bet9ja_feed.php", "ticket.php", "ticket_lib.php"):
+    for name in ("chat.php", "bet9ja_feed.php", "ticket.php", "ticket_lib.php", "live.php"):
         src = ROOT / "host" / name
         if src.exists():
             (DEPLOY / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1285,6 +1305,7 @@ def main() -> int:
             "fixtures": len(fixtures), "with_model": sum(1 for f in fixtures if f["model"]),
             "dropping": sum(1 for f in fixtures if f["has_drop"])}
     write_json(DEPLOY / "odds.json", {"meta": meta, "fixtures": fixtures})
+    write_live_base(fixtures, now)
     write_json(DEPLOY / "analysis.json", {"meta": {"last_updated_wat": meta["last_updated_wat"], "model": ANTHROPIC_MODEL if ANTHROPIC_API_KEY else ("gemini" if GEMINI_API_KEY else "rules"),
                                                    "news": bool(SEARCH_API_KEY), "injuries": bool(API_FOOTBALL_KEY)},
                                           "insights": {k: {kk: vv for kk, vv in v.items() if kk not in ("ts", "snapshot_drop")} for k, v in insights.items()}})

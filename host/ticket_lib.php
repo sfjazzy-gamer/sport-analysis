@@ -5,6 +5,10 @@
  * probabilities, marks weak games to remove, and suggests replacement games with similar odds.
  */
 
+if (!function_exists('str_contains')) {
+    function str_contains(string $h, string $n): bool { return $n === '' || strpos($h, $n) !== false; }
+}
+
 const TL_MARKETS = [
     '1' => 'Home win', 'x' => 'Draw', '2' => 'Away win', '1X' => 'Home or draw (1X)', 'X2' => 'Draw or away (X2)',
     '12' => 'Home or away (12)', 'O25' => 'Over 2.5 goals', 'U25' => 'Under 2.5 goals',

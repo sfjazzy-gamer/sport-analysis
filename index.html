@@ -133,6 +133,14 @@ td.best .cur{color:var(--green)}td.na{color:var(--muted)}
 .st{display:inline-block;min-width:22px;text-align:center;font-weight:800}
 .st.won{color:var(--green)}.st.lost{color:var(--red)}.st.void,.st.pending,.st.playing,.st.awaiting{color:var(--muted)}
 .tk.won{border-color:var(--green)}.tk.lost{opacity:.85}
+.lv .sc{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:6px 0}
+.lv .sc .t{font-weight:800;font-size:15px}.lv .sc .t.r{text-align:right}
+.lv .sc .n{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:28px;letter-spacing:.02em;white-space:nowrap}
+.lv .min{display:inline-block;background:var(--redsoft);color:var(--red);font-weight:800;border-radius:6px;padding:1px 7px;font-size:12px}
+.lv .min.ft{background:var(--tealsoft);color:var(--teal)}
+.lv .rc{display:inline-block;width:9px;height:12px;background:#dc2626;border-radius:2px;margin-left:4px;vertical-align:-1px}
+.lv .ev{font-size:12px;color:var(--muted)}
+.lv .sel{border-top:1px solid var(--line);padding-top:6px;margin-top:6px;font-size:13px}
 .alt{font-size:12.5px;color:var(--muted);margin-top:3px}
 .leg .m{font-weight:700}.leg .o{font-weight:800;font-family:"Bricolage Grotesque",sans-serif;font-size:15px}
 
@@ -184,6 +192,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 14px 30p
     <button class="tab" data-v="matches" aria-selected="true">Matches</button>
     <button class="tab" data-v="picks" aria-selected="false">Best Picks</button>
     <button class="tab" data-v="tickets" aria-selected="false">Tickets</button>
+    <button class="tab" data-v="live" aria-selected="false">● Live</button>
     <button class="tab" data-v="check" aria-selected="false">Check my ticket</button>
     <button class="tab" data-v="track" aria-selected="false">Track Record</button>
     <button class="tab" data-v="ask" aria-selected="false">Ask the Analyst</button>
@@ -205,6 +214,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 14px 30p
     </div>
     <div id="tkList"></div>
   </section>
+  <section class="vw" id="v-live"><div id="liveList"><div class="empty">Loading live matches…</div></div></section>
   <section class="vw" id="v-check">
     <div class="ck">
       <b>Paste a SportyBet booking code</b>
@@ -500,7 +510,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     var b = e.target.closest(".tab"); if (!b) return;
     var v = b.getAttribute("data-v");
     Array.prototype.forEach.call(this.children, function (t) { t.setAttribute("aria-selected", t === b); });
-    ["matches", "picks", "tickets", "check", "track", "ask"].forEach(function (k) { $("v-" + k).classList.toggle("on", k === v); });
+    ["matches", "picks", "tickets", "live", "check", "track", "ask"].forEach(function (k) { $("v-" + k).classList.toggle("on", k === v); });
   });
   var MK = { "1": "Home win", x: "Draw", "2": "Away win" };
 
@@ -538,7 +548,11 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       t.legs.map(function (l) {
         var st = res ? (STATE[l.state || "pending"] || STATE.pending) : null;
         var mark = res ? '<span class="st ' + (l.state || "pending") + '">' + st[0] + "</span> " : "";
-        var result = res ? " · " + (l.score ? "<b>FT " + esc(l.score) + "</b> · " : "") + '<b class="st ' + (l.state || "pending") + '">' + st[1] + "</b>" : "";
+        var lm = res && D.liveById && !l.score ? D.liveById[l.fixture_id] : null;
+        var result = res ? " · " + (l.score ? "<b>FT " + esc(l.score) + "</b> · " : "") +
+          (lm ? '<b class="st playing">LIVE ' + esc(lm.state === "post" ? "FT" : lm.minute) + " " + lm.hg + "-" + lm.ag + "</b>" +
+            ((lm.selections || []).filter(function (x) { return x.market === l.market; }).map(function (x) { return x.winning_now ? ' · <b class="gd">winning now</b>' : ' · <b class="bd2">losing now</b>'; })[0] || "")
+            : '<b class="st ' + (l.state || "pending") + '">' + st[1] + "</b>") : "";
         return '<div class="leg"><div><div class="m">' + mark + esc(l.match) + '</div><div class="meta">' + esc(l.kickoff_wat) + " · " + esc(l.league || "") + " · " + esc(l.label) + result + "</div></div>" +
           '<div class="meta">' + pct(l.prob) + '</div><div class="o">' + odd(l.odds) + "</div></div>";
       }).join("") +
@@ -574,6 +588,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
   $("tkBooks").addEventListener("click", function (e) { var b = e.target.closest(".tab"); if (!b) return; TK.book = b.getAttribute("data-b"); TK.more = 30; ticketsView(); });
   $("tkMode").addEventListener("click", function (e) {
     var b = e.target.closest(".tab"); if (!b) return; TK.mode = b.getAttribute("data-m"); TK.more = 30;
+    if (TK.mode === "res") liveFetch().then(ticketsView);
     Array.prototype.forEach.call(this.children, function (x) { x.setAttribute("aria-selected", x === b); }); ticketsView();
   });
   $("tkList").addEventListener("click", function (e) { if (e.target.id === "tkMore") { TK.more += 30; ticketsView(); } });
@@ -623,6 +638,61 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       }).join("") + "</table></div></div>";
     $("v-track").innerHTML = h;
   }
+
+  // ---------- Live ----------
+  D.live = null; var liveTimer = null;
+  function liveFetch() {
+    return fetch("live.php?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); })
+      .then(function (j) { D.live = j; D.liveById = {}; (j.matches || []).forEach(function (m) { D.liveById[m.id] = m; }); })
+      .catch(function () { D.live = { error: true, matches: [] }; });
+  }
+  function pctL(v) { return v == null ? "–" : (v > 0.995 && v < 1) ? ">99%" : (v > 0 && v < 0.005) ? "<1%" : pct(v); }
+  function bars(p, pre) {
+    return '<div class="probs">' + [["1 Home", "p1"], ["X Draw", "px"], ["2 Away", "p2"]].map(function (x) {
+      return '<div class="pb"><div class="k">' + x[0] + '</div><div class="v">' + pctL(p[x[1]]) + '</div><div class="bar"><i style="width:' + Math.round((p[x[1]] || 0) * 100) + '%"></i></div>' +
+        (pre ? '<div class="meta" style="font-size:11px">pre-match ' + pct(pre[x[1]]) + "</div>" : "") + "</div>";
+    }).join("") + "</div>";
+  }
+  function liveView() {
+    var j = D.live;
+    if (!j) { $("liveList").innerHTML = '<div class="empty">Loading live matches…</div>'; return; }
+    if (j.error) { $("liveList").innerHTML = '<div class="empty">⚠️ Could not load live scores. Retrying every minute.</div>'; return; }
+    var ms = j.matches || [];
+    var h = '<p class="sum">Matches tracked by the AI that are playing now or just finished. Updated ' + esc(j.updated_wat || "") + " WAT · refreshes every minute while this tab is open." +
+      (j.espn_error ? " Live score source problem: " + esc(j.espn_error) + "." : "") + "</p>";
+    if (!ms.length) h += '<div class="empty">No tracked match is live right now. Check back at kickoff time.</div>';
+    h += ms.map(function (m) {
+      var ft = m.state === "post";
+      var rc = function (n) { var x = ""; for (var i = 0; i < n; i++) x += '<span class="rc" title="red card"></span>'; return x; };
+      var ev = (m.events || []).map(function (e) { return esc(e.min) + " " + (e.type === "red" ? "🟥" : "⚽") + " " + esc(e.side === "home" ? m.home : m.away) + (e.type !== "goal" && e.type !== "red" ? " (" + esc(e.type) + ")" : ""); }).join(" · ");
+      var c = '<article class="card lv"><div class="meta">' + esc(m.league || "") + ' · <span class="min' + (ft ? " ft" : "") + '">' + (ft ? "FT" : esc(m.detail || m.minute)) + "</span></div>" +
+        '<div class="sc"><div class="t">' + esc(m.home) + rc(m.reds.home) + '</div><div class="n">' + m.hg + " – " + m.ag + '</div><div class="t r">' + rc(m.reds.away) + esc(m.away) + "</div></div>" +
+        (ev ? '<div class="ev">' + ev + "</div>" : "");
+      if (m.live && !ft) {
+        c += '<div class="sec"><div class="sec-t">AI live prediction (final result)</div>' + bars(m.live, m.pre) +
+          '<div class="meta" style="margin-top:6px">Over 1.5 ' + pctL(m.live.o15) + " · Over 2.5 " + pctL(m.live.o25) + " · Over 3.5 " + pctL(m.live.o35) + " · GG " + pctL(m.live.btts) + "</div>" +
+          (m.next_goal ? '<div class="meta">Next goal: ' + esc(m.home) + " " + pct(m.next_goal.home) + " · " + esc(m.away) + " " + pct(m.next_goal.away) + " · no more goals " + pct(m.next_goal.none) + "</div>" : "") +
+          '<div class="meta">Expected goals still to come: ' + m.live.xg_left[0] + " – " + m.live.xg_left[1] + " (from the " + esc(m.pre_source) + " pre-match view, time left and red cards)</div></div>";
+      } else if (!m.live && !ft) c += '<div class="meta">No AI numbers for this match.</div>';
+      (m.selections || []).forEach(function (sx) {
+        var st = sx.winning_now === true ? '<b class="gd">winning now ✓</b>' : sx.winning_now === false ? '<b class="bd2">losing now ✗</b>' : "";
+        if (ft) st = sx.winning_now ? '<b class="gd">WON ✓</b>' : '<b class="bd2">LOST ✗</b>';
+        c += '<div class="sel"><b>' + esc(sx.label) + "</b> – " + st + (sx.live_prob != null && !ft ? " · live chance " + pctL(sx.live_prob) : "") +
+          '<div class="meta">On: ' + esc(sx.on.join(", ")) + "</div></div>";
+      });
+      return c + "</article>";
+    }).join("");
+    $("liveList").innerHTML = h;
+  }
+  function liveTick() {
+    var liveOn = $("v-live").classList.contains("on"), resOn = $("v-tickets").classList.contains("on") && TK.mode === "res";
+    if (!liveOn && !resOn) return;
+    liveFetch().then(function () { if (liveOn) liveView(); else ticketsView(); });
+  }
+  setInterval(liveTick, 60000);
+  document.getElementById("views").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-v]"); if (b && (b.getAttribute("data-v") === "live")) { liveView(); setTimeout(liveTick, 50); }
+  });
 
   // ---------- Check my ticket ----------
   var CK = [];   // [{fixture_id, market, match, label}]
