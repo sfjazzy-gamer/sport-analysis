@@ -482,11 +482,12 @@ def load_models():
 
 
 def online_weight(stats: dict) -> float:
+    """The online learner only influences predictions after it has beaten XGBoost on >= 100 finished matches."""
     live = (stats.get("live") or {}).get("last_200") or {}
     n = live.get("n", 0)
-    if n < 50 or live.get("brier_online") is None or live.get("brier_xgb") is None:
-        return 0.3
-    return 0.5 if live["brier_online"] < live["brier_xgb"] else 0.15
+    if n < 100 or live.get("brier_online") is None or live.get("brier_xgb") is None:
+        return 0.0
+    return 0.3 if live["brier_online"] < live["brier_xgb"] else 0.0
 
 
 def predict(bundle, online, x: dict, w_online: float) -> dict:
@@ -975,6 +976,24 @@ def main() -> int:
             fx["model_source"] = "market-only"
         else:
             fx["model_source"] = "xgboost+online"
+        # Final probabilities = 50 % model + 50 % bookmakers' fair prices (for every market that has prices).
+        # This keeps picks realistic where the model is badly calibrated (e.g. goals in very one-sided games).
+        if fx["model"]:
+            def pair_prob(a, b):
+                vals = []
+                for bk in books.values():
+                    ex = bk.get("extra") or {}
+                    if ex.get(a) and ex.get(b):
+                        vals.append((1 / ex[a]) / (1 / ex[a] + 1 / ex[b]))
+                return sum(vals) / len(vals) if vals else None
+            mo25, mgg = pair_prob("O25", "U25"), pair_prob("GG", "NG")
+            fx["market_goals"] = {"o25": clean_num(mo25, 4), "btts": clean_num(mgg, 4)}
+            mdl = fx["model"]
+            fin = {k: 0.5 * mdl[k] + 0.5 * mkt[k] for k in ("p1", "px", "p2")}
+            fin["o25"] = 0.5 * mdl["o25"] + 0.5 * mo25 if mo25 is not None else mdl["o25"]
+            fin["btts"] = 0.5 * mdl["btts"] + 0.5 * mgg if mgg is not None else mdl["btts"]
+            fx["model_only"] = mdl
+            fx["model"] = {k: round(v, 4) for k, v in fin.items()}
         # value edge vs best available price
         probs = fx["model"] or {"p1": mkt["p1"], "px": mkt["px"], "p2": mkt["p2"]}
         edges = {k: probs[pk] * best[k]["odd"] - 1 for k, pk in (("1", "p1"), ("x", "px"), ("2", "p2"))}
