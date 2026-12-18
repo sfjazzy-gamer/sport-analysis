@@ -440,7 +440,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
 
   function briefingHtml() {
     var b = (D.tix || {}).briefing; if (!b) return "";
-    var h = '<div class="brief"><h3>AI briefing ' + (b.source === "claude" ? "✦" : "") + "</h3><p>" + esc(b.summary || "") + "</p>";
+    var h = '<div class="brief"><h3>AI briefing ' + (b.source && b.source !== "rules" ? "✦" : "") + "</h3><p>" + esc(b.summary || "") + "</p>";
     if (b.top_picks && b.top_picks.length) h += "<p><b>Top picks</b></p><ul>" + b.top_picks.map(function (p) { return "<li><b>" + esc(p.match) + "</b> – " + esc(p.selection) + ": " + esc(p.why) + "</li>"; }).join("") + "</ul>";
     if (b.advice && b.advice.length) h += "<p><b>What to do</b></p><ul>" + b.advice.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";
     if (b.avoid && b.avoid.length) h += "<p><b>Avoid</b></p><ul>" + b.avoid.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";

@@ -98,6 +98,25 @@ jobs:
           fi
 
       - name: Upload to Whogohost (FTP, port 21)
+        id: ftp1
+        continue-on-error: true
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: 21
+          protocol: ftps          # encrypted FTP on port 21; change to "ftp" only if your host does not support it
+          security: loose         # accepts the shared-hosting certificate
+          local-dir: ./deploy/
+          server-dir: ${{ env.FTP_DIR }}
+
+      - name: Wait before retrying the upload
+        if: steps.ftp1.outcome == 'failure'
+        run: sleep 90
+
+      - name: Retry upload to Whogohost
+        if: steps.ftp1.outcome == 'failure'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}

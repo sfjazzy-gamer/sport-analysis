@@ -287,7 +287,7 @@ def ai_briefing(picks: list, tickets: dict, movers: list, stats: dict, claude_fn
               + json.dumps(facts, ensure_ascii=False, default=str))
     out = claude_fn(prompt) if claude_fn else None
     if out:
-        out["source"] = "claude"
+        out["source"] = "ai"
     else:
         out = rule_briefing(picks, tickets)
     write_json(BRIEFING_FILE, {"ts": time.time(), "briefing": out})
