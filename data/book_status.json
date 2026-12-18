@@ -1,9 +1,9 @@
 {
  "sportybet": {
   "name": "SportyBet",
-  "last_attempt": "2026-12-18 15:36 WAT",
-  "status": "ok",
-  "message": "",
+  "last_attempt": "2026-12-18 16:28 WAT",
+  "status": "error",
+  "message": "SportyBet answered bizCode 19411",
   "last_success": "2026-12-18 15:36 WAT",
   "total": 981,
   "new": 10,
@@ -11,23 +11,23 @@
  },
  "bet9ja": {
   "name": "Bet9ja",
-  "last_attempt": "2026-12-18 15:36 WAT",
+  "last_attempt": "2026-12-18 16:28 WAT",
   "status": "error",
   "message": "Bet9ja refuses GitHub's servers and no recent feed from your hosting was found"
  },
  "betking": {
   "name": "BetKing",
-  "last_attempt": "2026-12-18 15:36 WAT",
-  "status": "error",
-  "message": "BetKing: no data (answers: [403, 403, 403])",
-  "last_success": "2026-12-18 14:41 WAT",
+  "last_attempt": "2026-12-18 16:28 WAT",
+  "status": "ok",
+  "message": "",
+  "last_success": "2026-12-18 16:28 WAT",
   "total": 89,
   "new": 0,
   "dropping": 4
  },
  "betano": {
   "name": "Betano",
-  "last_attempt": "2026-12-18 15:36 WAT",
+  "last_attempt": "2026-12-18 16:28 WAT",
   "status": "error",
   "message": "Betano (experimental): HTTP no answer"
  }

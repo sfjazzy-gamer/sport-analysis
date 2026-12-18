@@ -53,45 +53,66 @@
  },
  "live": {
   "last_50": {
-   "n": 0,
-   "accuracy": null,
-   "market_accuracy": null,
-   "brier_blend": null,
-   "brier_xgb": null,
-   "brier_online": null,
-   "brier_market": null,
-   "brier_o25": null,
-   "brier_btts": null
+   "n": 1,
+   "accuracy": 0.0,
+   "market_accuracy": 1.0,
+   "brier_blend": 0.6481,
+   "brier_xgb": 0.6481,
+   "brier_online": 0.5651,
+   "brier_market": 0.5497,
+   "brier_o25": 0.2418,
+   "brier_btts": 0.1888
   },
   "last_200": {
-   "n": 0,
-   "accuracy": null,
-   "market_accuracy": null,
-   "brier_blend": null,
-   "brier_xgb": null,
-   "brier_online": null,
-   "brier_market": null,
-   "brier_o25": null,
-   "brier_btts": null
+   "n": 1,
+   "accuracy": 0.0,
+   "market_accuracy": 1.0,
+   "brier_blend": 0.6481,
+   "brier_xgb": 0.6481,
+   "brier_online": 0.5651,
+   "brier_market": 0.5497,
+   "brier_o25": 0.2418,
+   "brier_btts": 0.1888
   },
   "all_time": {
-   "n": 0,
-   "accuracy": null,
-   "market_accuracy": null,
-   "brier_blend": null,
-   "brier_xgb": null,
-   "brier_online": null,
-   "brier_market": null,
-   "brier_o25": null,
-   "brier_btts": null
+   "n": 1,
+   "accuracy": 0.0,
+   "market_accuracy": 1.0,
+   "brier_blend": 0.6481,
+   "brier_xgb": 0.6481,
+   "brier_online": 0.5651,
+   "brier_market": 0.5497,
+   "brier_o25": 0.2418,
+   "brier_btts": 0.1888
   },
-  "online_examples_total": 8000,
-  "online_examples_live": 0,
+  "online_examples_total": 8001,
+  "online_examples_live": 1,
   "drift_events": [],
   "drift_count": 0,
-  "learned_last_run": 0,
-  "daily": []
+  "learned_last_run": 1,
+  "daily": [
+   {
+    "date": "2026-12-18",
+    "n": 1,
+    "accuracy": 0.0
+   }
+  ],
+  "records": [
+   {
+    "t": 1797598800,
+    "y": 2,
+    "brier_blend": 0.6480729819707776,
+    "brier_xgb": 0.6480729819707776,
+    "brier_online": 0.5650913119471004,
+    "brier_market": 0.5496618013527945,
+    "hit_blend": 0,
+    "hit_market": 1,
+    "brier_o25": 0.24181035730659034,
+    "brier_btts": 0.1888482344434318
+   }
+  ],
+  "last_learned_at": "2026-12-18 16:28 WAT"
  },
  "online_weight": 0.0,
- "updated_wat": "2026-12-18 15:36 WAT"
+ "updated_wat": "2026-12-18 16:28 WAT"
 }
