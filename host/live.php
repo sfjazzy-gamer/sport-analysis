@@ -194,7 +194,8 @@ if ($pkey !== '') {
         $pl = pitch_get('/date/' . substr($d, 0, 4) . '-' . substr($d, 4, 2) . '-' . substr($d, 6, 2) . '?status=all', $pkey);
         foreach ($pl['matches'] ?? [] as $m) {
             $pitchList[] = ['id' => $m['id'], 'home' => $m['home_team']['name'] ?? '', 'away' => $m['away_team']['name'] ?? '',
-                            'time' => strtotime($m['time_utc'] ?? '') ?: 0, 'status' => $m['status'] ?? ''];
+                            'time' => strtotime($m['time_utc'] ?? '') ?: 0, 'status' => $m['status'] ?? '',
+                            'hg' => $m['score_home'] ?? null, 'ag' => $m['score_away'] ?? null];
         }
     }
 }
@@ -217,6 +218,7 @@ foreach ($tix['best_picks'] ?? [] as $n => $p) {
 }
 
 $matches = [];
+$noFeed = [];
 foreach ($base as $fx) {
     if ($fx['kickoff'] > $now + 300 || $fx['kickoff'] < $now - 4 * 3600) { continue; }
     $best = null;
@@ -227,11 +229,50 @@ foreach ($base as $fx) {
         $s = min(lsim($fx['home'], $e['home']), lsim($fx['away'], $e['away']));
         if ($s > $bs) { $bs = $s; $best = $e; }
     }
-    if (!$best || $bs < 0.72) { continue; }
+    if (!$best || $bs < 0.72) {
+        // second source: PitchAPI's own live scores (77 leagues)
+        $best = null;
+        $pm = null;
+        $ps = 0;
+        foreach ($pitchList as $pmx) {
+            if ($pmx['time'] && abs($pmx['time'] - $fx['kickoff']) > 3 * 3600) { continue; }
+            $sc = min(lsim($fx['home'], $pmx['home']), lsim($fx['away'], $pmx['away']));
+            if ($sc > $ps) { $ps = $sc; $pm = $pmx; }
+        }
+        $st = strtolower((string) ($pm['status'] ?? ''));
+        if ($pm && $ps >= 0.72 && $pm['hg'] !== null && !in_array($st, ['notstarted', 'not_started', 'scheduled', 'upcoming', 'postponed', 'cancelled'], true)
+            && $pitchCalls < 20) {
+            $snap = pitch_get('/matches/' . rawurlencode($pm['id']) . '/live', $pkey);
+            $pitchCalls++;
+            $clk = $snap['clock'] ?? null;
+            $minute = is_numeric($clk) ? (float) $clk : (is_array($clk) ? (float) ($clk['minute'] ?? $clk['minutes'] ?? 0) : (float) preg_replace('/[^0-9].*$/', '', (string) $clk));
+            $raw = [];
+            pitch_stats($snap['stats'] ?? [], $raw);
+            $fin = $st === 'finished' || ($snap['status'] ?? '') === 'finished';
+            $best = ['hg' => (int) ($snap['score_home'] ?? $pm['hg']), 'ag' => (int) ($snap['score_away'] ?? $pm['ag']),
+                     'state' => $fin ? 'post' : 'in', 'clock' => $minute * 60, 'display' => $minute ? round($minute) . "'" : '',
+                     'detail' => $fin ? 'FT' : ($minute ? round($minute) . "'" : 'Live'), 'period' => 0,
+                     'reds' => ['home' => (int) ($raw['red_cards'][0] ?? 0), 'away' => (int) ($raw['red_cards'][1] ?? 0)], 'events' => [],
+                     'pitch_snap' => $snap];
+        }
+        if (!$best) {
+            if ($fx['kickoff'] <= $now && $fx['kickoff'] > $now - 2.5 * 3600) {
+                $noFeed[] = ['home' => $fx['home'], 'away' => $fx['away'], 'league' => $fx['league'], 'kickoff_wat' => $fx['kickoff_wat']];
+            }
+            continue;
+        }
+    }
     $e = $best;
     // live statistics from PitchAPI (xG, shots, possession...) for matches in play
     $lstats = null;
-    if ($pitchList && $e['state'] === 'in' && $pitchCalls < 20) {
+    if (!empty($e['pitch_snap'])) {
+        $raw = [];
+        pitch_stats($e['pitch_snap']['stats'] ?? [], $raw);
+        $pick = function (array $keys) use ($raw) { foreach ($keys as $k) { if (isset($raw[$k])) { return $raw[$k]; } } return null; };
+        $lstats = array_filter(['xg' => $pick(['expected_goals']), 'shots' => $pick(['total_shots']),
+            'sot' => $pick(['ShotsOnTarget', 'shots_on_target']), 'poss' => $pick(['BallPossesion', 'ball_possession']),
+            'big' => $pick(['big_chance']), 'corners' => $pick(['corners'])], fn($v) => $v !== null) ?: null;
+    } elseif ($pitchList && $e['state'] === 'in' && $pitchCalls < 20) {
         $pm = null;
         $ps = 0;
         foreach ($pitchList as $pmx) {
@@ -309,6 +350,6 @@ foreach ($base as $fx) {
 usort($matches, fn($x, $y) => [($x['state'] === 'post') ? 1 : 0, empty($x['selections']) ? 1 : 0, $x['kickoff_wat']]
                               <=> [($y['state'] === 'post') ? 1 : 0, empty($y['selections']) ? 1 : 0, $y['kickoff_wat']]);
 $res = json_encode(['updated' => gmdate('c'), 'live_stats_source' => $pkey !== '' ? 'PitchAPI' : null, 'updated_wat' => gmdate('H:i', $now + 3600), 'count' => count($matches),
-                    'tracked_today' => count($base), 'espn_error' => $err, 'matches' => $matches]);
+                    'tracked_today' => count($base), 'espn_error' => $err, 'matches' => $matches, 'no_feed' => $noFeed]);
 @file_put_contents($cacheFile, $res);
 echo $res;

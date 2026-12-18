@@ -700,7 +700,8 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     var ms = j.matches || [];
     var h = '<p class="sum">Matches tracked by the AI that are playing now or just finished. Updated ' + esc(j.updated_wat || "") + " WAT · refreshes every minute while this tab is open." +
       (j.espn_error ? " Live score source problem: " + esc(j.espn_error) + "." : "") + "</p>";
-    if (!ms.length) h += '<div class="empty">No tracked match is live right now. Check back at kickoff time.</div>';
+    var nf = j.no_feed || [];
+    if (!ms.length) h += '<div class="empty">' + (nf.length ? "The tracked matches playing right now are in leagues the free live-score feeds don't cover (listed below)." : "No tracked match is live right now. Check back at kickoff time.") + "</div>";
     h += ms.map(function (m) {
       var ft = m.state === "post";
       var rc = function (n) { var x = ""; for (var i = 0; i < n; i++) x += '<span class="rc" title="red card"></span>'; return x; };
@@ -727,6 +728,9 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       });
       return c + "</article>";
     }).join("");
+    if (nf.length) h += '<div class="card"><b>Playing now – no live feed for these leagues</b><div class="meta" style="margin-top:4px">' +
+      nf.map(function (x) { return esc(x.kickoff_wat.slice(11)) + " · " + esc(x.home) + " vs " + esc(x.away) + " (" + esc(x.league || "") + ")"; }).join("<br>") +
+      '</div><div class="meta" style="margin-top:4px">Their results still arrive after the match and count in Ticket results and Track Record.</div></div>';
     $("liveList").innerHTML = h;
   }
   function liveTick() {
