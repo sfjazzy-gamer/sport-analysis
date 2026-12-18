@@ -178,6 +178,8 @@ def parse_fd_csv(text: str, code: str) -> pd.DataFrame:
         "odds_h": _first(raw, ["AvgH", "BbAvH", "PSH", "B365H", "AvgCH", "PSCH", "B365CH"]),
         "odds_d": _first(raw, ["AvgD", "BbAvD", "PSD", "B365D", "AvgCD", "PSCD", "B365CD"]),
         "odds_a": _first(raw, ["AvgA", "BbAvA", "PSA", "B365A", "AvgCA", "PSCA", "B365CA"]),
+        "odds_o25": _first(raw, ["Avg>2.5", "BbAv>2.5", "P>2.5", "B365>2.5", "AvgC>2.5", "PC>2.5"]),
+        "odds_u25": _first(raw, ["Avg<2.5", "BbAv<2.5", "P<2.5", "B365<2.5", "AvgC<2.5", "PC<2.5"]),
     })
     country, league = (MAIN_LEAGUES.get(code) or EXTRA_LEAGUES.get(code) or ("Other", code))
     df["code"] = code
@@ -306,6 +308,17 @@ def name_sim(a: str, b: str) -> float:
 # ---------------------------------------------------------------------------
 # Market helpers
 # ---------------------------------------------------------------------------
+def fair_pair(oa, ob) -> float:
+    """Two-way odds (e.g. Over/Under 2.5) -> fair probability of the first outcome."""
+    try:
+        oa, ob = float(oa), float(ob)
+        if min(oa, ob) <= 1.0 or math.isnan(oa) or math.isnan(ob):
+            return np.nan
+    except (TypeError, ValueError):
+        return np.nan
+    return (1 / oa) / (1 / oa + 1 / ob)
+
+
 def devig(o1, ox, o2):
     """Bookmaker odds -> fair probabilities (margin removed) and the overround."""
     try:
@@ -333,6 +346,24 @@ FEATURES = [
     "mkt_p1", "mkt_px", "mkt_p2", "mkt_overround",
     "n_hist_home", "n_hist_away",
 ]
+# v2 additions: shot-based expected goals (for and against) and the bookmakers' Over 2.5 price
+FEATURES_V2 = FEATURES + ["h_xg10", "h_xga10", "a_xg10", "a_xga10", "h_xg_home5", "a_xg_away5", "xg_sum", "mkt_o25"]
+
+
+def xg_estimate(shots, sot) -> float:
+    """Shot-based expected goals (no free xG feed reaches GitHub): ~0.30 per shot on target, ~0.035 per other shot."""
+    try:
+        sot = float(sot)
+    except (TypeError, ValueError):
+        return np.nan
+    if math.isnan(sot):
+        return np.nan
+    try:
+        shots = float(shots)
+    except (TypeError, ValueError):
+        shots = np.nan
+    off = max(0.0, shots - sot) if not math.isnan(shots) else sot * 1.6
+    return 0.30 * sot + 0.035 * off
 ELO_START, ELO_HOME_ADV, ELO_K = 1500.0, 60.0, 20.0
 
 
@@ -362,10 +393,12 @@ class FeatureBuilder:
         l10 = list(self.last10[key])
         l5 = l10[-5:]
         venue_q = self.home5[key] if venue == "home" else self.away5[key]
-        # record = (gf, ga, pts, shots, sot, o25, btts, result_letter)
+        # record = (gf, ga, pts, shots, sot, o25, btts, result_letter, xg_for, xg_against)
         shots = self._avg(l10, 3)
         sot = self._avg(l10, 4)
         return {
+            f"{prefix}_xg10": self._avg(l10, 8), f"{prefix}_xga10": self._avg(l10, 9),
+            f"{prefix}_xg_{venue}5": self._avg(venue_q, 8),
             f"{prefix}_gf5": self._avg(l5, 0), f"{prefix}_ga5": self._avg(l5, 1),
             f"{prefix}_gf10": self._avg(l10, 0), f"{prefix}_ga10": self._avg(l10, 1),
             f"{prefix}_pts10": self._avg(l10, 2),
@@ -375,7 +408,7 @@ class FeatureBuilder:
             f"{prefix}_o25_10": self._avg(l10, 5), f"{prefix}_btts10": self._avg(l10, 6),
         }
 
-    def features(self, hkey, akey, odds=(np.nan, np.nan, np.nan)) -> dict:
+    def features(self, hkey, akey, odds=(np.nan, np.nan, np.nan), o25_odds=(np.nan, np.nan)) -> dict:
         f = {"elo_home": self.elo[hkey], "elo_away": self.elo[akey]}
         f["elo_diff"] = f["elo_home"] + ELO_HOME_ADV - f["elo_away"]
         f.update(self.team_block(hkey, "h", "home"))
@@ -392,6 +425,10 @@ class FeatureBuilder:
         (p1, px, p2), over = devig(*odds)
         f.update({"mkt_p1": p1, "mkt_px": px, "mkt_p2": p2, "mkt_overround": over,
                   "n_hist_home": self.count[hkey], "n_hist_away": self.count[akey]})
+        f["mkt_o25"] = fair_pair(*o25_odds)
+        parts = [f.get("h_xg10"), f.get("a_xga10"), f.get("a_xg10"), f.get("h_xga10")]
+        f["xg_sum"] = (np.nanmean([parts[0], parts[1]]) + np.nanmean([parts[2], parts[3]])
+                       if not all(v is None or math.isnan(v) for v in parts) else np.nan)
         return f
 
     def update(self, hkey, akey, hg, ag, hs=np.nan, as_=np.nan, hst=np.nan, ast=np.nan, date=None):
@@ -406,8 +443,9 @@ class FeatureBuilder:
         o25, btts = float(hg + ag >= 3), float(hg > 0 and ag > 0)
         pts_h = 3 if hg > ag else 1 if hg == ag else 0
         pts_a = 3 if ag > hg else 1 if hg == ag else 0
-        rec_h = (hg, ag, pts_h, hs, hst, o25, btts, "W" if pts_h == 3 else "D" if pts_h == 1 else "L")
-        rec_a = (ag, hg, pts_a, as_, ast, o25, btts, "W" if pts_a == 3 else "D" if pts_a == 1 else "L")
+        xh, xa = xg_estimate(hs, hst), xg_estimate(as_, ast)
+        rec_h = (hg, ag, pts_h, hs, hst, o25, btts, "W" if pts_h == 3 else "D" if pts_h == 1 else "L", xh, xa)
+        rec_a = (ag, hg, pts_a, as_, ast, o25, btts, "W" if pts_a == 3 else "D" if pts_a == 1 else "L", xa, xh)
         self.last10[hkey].append(rec_h)
         self.last10[akey].append(rec_a)
         self.home5[hkey].append(rec_h)
@@ -445,8 +483,8 @@ def build_training_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, FeatureBuilder
     rows = []
     for r in df.itertuples(index=False):
         hk, ak = team_key(r.country, r.home), team_key(r.country, r.away)
-        f = fb.features(hk, ak, (r.odds_h, r.odds_d, r.odds_a))
-        f.update({"date": r.date, "code": r.code, "home": r.home, "away": r.away,
+        f = fb.features(hk, ak, (r.odds_h, r.odds_d, r.odds_a), (getattr(r, "odds_o25", np.nan), getattr(r, "odds_u25", np.nan)))
+        f.update({"date": r.date, "code": r.code, "home": r.home, "away": r.away, "hg": r.hg, "ag": r.ag,
                   "y_1x2": 0 if r.hg > r.ag else 1 if r.hg == r.ag else 2,
                   "y_o25": int(r.hg + r.ag >= 3), "y_btts": int(r.hg > 0 and r.ag > 0)})
         rows.append(f)

@@ -47,6 +47,13 @@ if (!$messages || end($messages)['role'] !== 'user') {
     out(['error' => 'Empty question.'], 400);
 }
 $question = mb_strtolower(end($messages)['content']);
+// words from the last few user messages too, so follow-up questions ("and the draw?") keep their match
+$recentUser = mb_strtolower(implode(' ', array_map(fn($m) => $m['content'], array_slice(array_filter($messages, fn($m) => $m['role'] === 'user'), -3))));
+require __DIR__ . '/ticket_lib.php';
+
+// ---- the analyst's notebook: short notes of earlier conversations (kept on your hosting only) ----
+$memFile = __DIR__ . '/chat-memory.json';
+$memory = is_file($memFile) ? (json_decode((string) file_get_contents($memFile), true) ?: []) : [];
 
 // ---- live data from the tracker ----
 function load($f) { $p = __DIR__ . "/$f"; return is_file($p) ? (json_decode((string) file_get_contents($p), true) ?: []) : []; }
@@ -67,16 +74,26 @@ function slim($f, $ins) {
         'model_probabilities' => $f['model'] ?? null, 'value_edges' => $f['edges'] ?? null,
         'stats' => $f['stats'] ?? null, 'elo' => $f['elo'] ?? null, 'clubelo' => $f['clubelo'] ?? null,
         'ai_insight' => $ins[$f['id']]['insight'] ?? null, 'injuries' => $ins[$f['id']]['injuries'] ?? null,
+        'ai_expected_goals_and_likely_scores' => $f['goals'] ?? null, 'confirmed_lineup' => $f['lineup'] ?? null,
+        'lineup_adjustment' => $f['lineup_note'] ?? null, 'model_alone' => $f['model_only'] ?? null,
+        'bookmakers_goal_probabilities' => $f['market_goals'] ?? null,
     ];
 }
 $ins = $ana['insights'] ?? [];
 $matched = [];
-$words = array_filter(preg_split('/[^a-z0-9]+/u', $question), fn($w) => mb_strlen($w) >= 4);
+$stop = ['what', 'which', 'when', 'will', 'this', 'that', 'there', 'their', 'about', 'should', 'would', 'could', 'today',
+         'tomorrow', 'match', 'game', 'games', 'odds', 'with', 'from', 'have', 'your', 'best', 'pick', 'picks', 'ticket',
+         'win', 'draw', 'over', 'under', 'goals', 'think', 'tell', 'give', 'league', 'united', 'city', 'town'];
+$words = array_filter(preg_split('/[^a-z0-9]+/u', $question), fn($w) => mb_strlen($w) >= 4 && !in_array($w, $stop, true));
+$older = array_filter(preg_split('/[^a-z0-9]+/u', $recentUser), fn($w) => mb_strlen($w) >= 4 && !in_array($w, $stop, true));
 foreach ($odds['fixtures'] ?? [] as $f) {
-    $name = mb_strtolower($f['home'] . ' ' . $f['away'] . ' ' . ($f['league'] ?? ''));
+    $name = mb_strtolower($f['home'] . ' ' . $f['away'] . ' ' . ($f['league'] ?? '') . ' ' . ($f['country'] ?? ''));
     $score = 0;
     foreach ($words as $w) {
-        if (mb_strpos($name, $w) !== false) { $score++; }
+        if (mb_strpos($name, $w) !== false) { $score += 2; }
+    }
+    foreach ($older as $w) {
+        if (mb_strpos($name, $w) !== false) { $score += 1; }
     }
     if ($score) { $matched[] = [$score, $f]; }
 }
@@ -97,7 +114,18 @@ $context = [
     'model_live_record' => $stats['live']['last_200'] ?? null,
     'model_backtest' => $stats['baseline']['holdout'] ?? null,
     'ticket_track_record' => $track['tickets_summary'] ?? null,
+    'pick_performance_by_market' => $track['performance']['markets'] ?? null,
+    'pick_performance_overall' => $track['performance']['all'] ?? null,
+    'leagues_where_ai_does_best' => $track['performance']['best_leagues'] ?? null,
+    'leagues_where_ai_does_worst' => $track['performance']['worst_leagues'] ?? null,
+    'notes_from_earlier_conversations' => array_slice($memory, -10),
 ];
+// a SportyBet booking code in the question -> analyse that ticket
+if (preg_match('/\b(code|booking|ticket|slip)\b/i', $question) && preg_match('/\b([A-Z0-9]{5,9})\b/', strtoupper(end($messages)['content']), $cm)
+    && preg_match('/[0-9]/', $cm[1]) && preg_match('/[A-Z]/', $cm[1])) {
+    $got = tl_sporty_code($cm[1]);
+    $context['ticket_check'] = isset($got['error']) ? ['code' => $cm[1], 'error' => $got['error']] : tl_analyse($got['legs'], 'sportybet');
+}
 
 $system = "You are the user's personal expert football betting analyst inside their 'Sport Analysis' tracker. "
     . "The user is in Nigeria and bets on SportyBet, Bet9ja, BetKing and Betano. "
@@ -108,8 +136,20 @@ $system = "You are the user's personal expert football betting analyst inside th
     . "and sensible staking (small, equal stakes; accumulators multiply risk). Use the data's numbers; do not invent statistics. "
     . "Be honest about uncertainty: probabilities are estimates, the model is roughly level with the bookmakers, and no pick is guaranteed. "
     . "If the user seems to be chasing losses or betting more than they can afford, gently say so. "
+    . "How to judge a pick: compare the AI final probability with the price (edge = probability x odds - 1); prefer selections "
+    . "where the AI, the shot-based expected goals, form and the market agree; treat odds that drop after the AI picked them "
+    . "(positive 'clv') as the best evidence of skill; avoid markets and leagues where the track record is poor. "
+    . "When a confirmed line-up shows regular starters left out, say so. If 'ticket_check' is present, go through the user's "
+    . "ticket game by game: keep, remove or replace, and explain each in one line, then give the improved ticket. "
+    . "Use 'notes_from_earlier_conversations' to remember what the user asked before. "
     . "Write in plain English with short sections or bullet points.\n\nLIVE DATA:\n"
     . json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+function remember(string $file, array $memory, string $q, string $a): void
+{
+    $memory[] = ['when' => date('d M H:i'), 'asked' => mb_substr($q, 0, 200), 'answer_gist' => mb_substr(preg_replace('/\s+/', ' ', $a), 0, 300)];
+    @file_put_contents($file, json_encode(array_slice($memory, -30)));
+}
 
 function http_json(string $url, array $headers, array $body, int $timeout = 120): array
 {
@@ -128,14 +168,22 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
     $sources = [];
     $research = '';
     if (!empty($cfg['search_key'])) {
-        $names = implode(' ', array_map(fn($x) => $x[1]['home'] . ' vs ' . $x[1]['away'], array_slice($matched, 0, 2)));
-        [$c, $j] = http_json('https://api.tavily.com/search', ['Authorization: Bearer ' . $cfg['search_key']],
-            ['api_key' => $cfg['search_key'], 'query' => mb_substr(trim($names . ' ' . end($messages)['content']), 0, 380) . ' football news',
-             'topic' => 'news', 'days' => 5, 'max_results' => 6], 40);
-        if ($c === 200) {
+        // up to 3 searches: team news for the 2 matches asked about, plus the question itself
+        $queries = [];
+        foreach (array_slice($matched, 0, 2) as $x) {
+            $queries[] = $x[1]['home'] . ' vs ' . $x[1]['away'] . ' team news injuries predicted lineup';
+        }
+        $queries[] = mb_substr(end($messages)['content'], 0, 300) . ' football';
+        $seen = [];
+        foreach (array_slice($queries, 0, 3) as $q) {
+            [$c, $j] = http_json('https://api.tavily.com/search', ['Authorization: Bearer ' . $cfg['search_key']],
+                ['api_key' => $cfg['search_key'], 'query' => $q, 'topic' => 'news', 'days' => 5, 'max_results' => 5], 40);
+            if ($c !== 200) { continue; }
             foreach ($j['results'] ?? [] as $r) {
-                $research .= "- " . ($r['title'] ?? '') . " (" . ($r['published_date'] ?? '') . "): " . mb_substr((string) ($r['content'] ?? ''), 0, 500) . "\n";
-                if (!empty($r['url'])) { $sources[] = ['url' => $r['url'], 'title' => $r['title'] ?? $r['url']]; }
+                if (empty($r['url']) || isset($seen[$r['url']])) { continue; }
+                $seen[$r['url']] = true;
+                $research .= "- " . ($r['title'] ?? '') . " (" . ($r['published_date'] ?? '') . "): " . mb_substr((string) ($r['content'] ?? ''), 0, 450) . "\n";
+                $sources[] = ['url' => $r['url'], 'title' => $r['title'] ?? $r['url']];
             }
         }
     }
@@ -145,11 +193,12 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
         $model = trim($model);
         [$c, $j, $err] = http_json('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent?key=' . rawurlencode($cfg['gemini_key']), [],
             ['systemInstruction' => ['parts' => [['text' => $sys]]], 'contents' => $contents,
-             'generationConfig' => ['maxOutputTokens' => 1500, 'temperature' => 0.5]]);
+             'generationConfig' => ['maxOutputTokens' => 2500, 'temperature' => 0.4]]);
         if (in_array($c, [404, 429, 403], true)) { $lastErr = $j['error']['message'] ?? "HTTP $c"; continue; }
         if ($c !== 200) { out(['error' => 'AI service error: ' . ($j['error']['message'] ?? ("HTTP $c " . $err))], 502); }
         $text = '';
         foreach ($j['candidates'][0]['content']['parts'] ?? [] as $p) { $text .= $p['text'] ?? ''; }
+        remember($memFile, $memory, end($messages)['content'], $text);
         out(['reply' => trim($text) ?: 'No answer was returned, please try again.', 'sources' => array_slice($sources, 0, 6)]);
     }
     out(['error' => 'The free AI is busy or unavailable right now (' . ($lastErr ?? '') . '). Please try again in a minute.'], 502);
@@ -157,7 +206,7 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
 
 $body = [
     'model' => $cfg['model'] ?? 'claude-sonnet-5-5',
-    'max_tokens' => 1500,
+    'max_tokens' => 2000,
     'system' => $system,
     'messages' => $messages,
     'tools' => [['type' => 'web_search_20260318', 'name' => 'web_search', 'max_uses' => 3]],
@@ -201,4 +250,5 @@ $list = [];
 foreach ($sources as $u => $t) {
     $list[] = ['url' => $u, 'title' => $t];
 }
+remember($memFile, $memory, end($messages)['content'], $text);
 out(['reply' => trim($text), 'sources' => array_slice($list, 0, 8)]);

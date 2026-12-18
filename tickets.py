@@ -17,6 +17,8 @@ from datetime import datetime
 from sa_core import DATA, WAT, log, read_json, write_json
 
 TICKETS_LOG = DATA / "tickets_log.json"
+PICKS_LOG = DATA / "picks_log.json"          # every selection the AI recommended, with its price then and at kickoff
+PERF_FILE = DATA / "market_perf.json"
 BRIEFING_FILE = DATA / "briefing_cache.json"
 
 MARKETS = {
@@ -43,14 +45,23 @@ def book_odds(bk: dict, mk: str):
     return (bk.get("extra") or {}).get(mk)
 
 
+def blocked_markets() -> set:
+    """Markets the track record shows the AI is bad at (enough results, clear losses, prices drifting against it)."""
+    perf = read_json(PERF_FILE, {}) or {}
+    return {mk for mk, r in (perf.get("markets") or {}).items() if r.get("blocked")}
+
+
 def selections(fixtures: list, book: str, now: float, min_p: float) -> list:
     out = []
+    blocked = blocked_markets()
     for f in fixtures:
         m, bk = f.get("model"), f["books"].get(book)
         if not m or not bk or f["kickoff"] < now + 30 * 60:
             continue
         per = []
         for mk, (label, pf, _) in MARKETS.items():
+            if mk in blocked:
+                continue
             o = book_odds(bk, mk)
             if not o or not (1.12 <= o <= 4.0):
                 continue
@@ -120,12 +131,15 @@ def build_for_target(cands: list, cfg: dict, n: int = 10) -> list:
 def best_picks(fixtures: list, now: float, n: int = 10) -> list:
     """Strongest single selections across all bookmakers (best available price)."""
     rows = []
+    blocked = blocked_markets()
     for f in fixtures:
         m = f.get("model")
         if not m or f["kickoff"] < now + 30 * 60:
             continue
         opts = []
         for mk, (label, pf, _) in MARKETS.items():
+            if mk in blocked:
+                continue
             prices = [(book_odds(bk, mk), b) for b, bk in f["books"].items() if book_odds(bk, mk)]
             if not prices:
                 continue
@@ -150,6 +164,11 @@ def best_picks(fixtures: list, now: float, n: int = 10) -> list:
             why.append(f"recent O2.5 {round((st['home_o25'] or 0) * 100)}% / {round((st['away_o25'] or 0) * 100)}%")
         if f.get("has_drop"):
             why.append(f"odds dropping {f['max_drop']:.1f}% at {f['sharp_books']} bookmaker(s)")
+        g = f.get("goals")
+        if g and mk in ("O25", "U25", "GG", "NG"):
+            why.append(f"AI expects {g['xg_home']}-{g['xg_away']} goals")
+        if f.get("lineup_note"):
+            why.append(f.get("lineup_note"))
         rows.append({"fixture_id": f["id"], "match": f"{f['home']} vs {f['away']}", "league": f["league"],
                      "kickoff_wat": f["kickoff_wat"], "market": mk, "label": label, "prob": round(p, 4),
                      "best_odds": o, "book": b, "ev": round(ev, 4), "fair_odds": round(1 / p, 2),
@@ -253,6 +272,93 @@ def update_track_record(tickets_now: dict, history: dict, now: datetime) -> dict
 
 
 # ---------------------------------------------------------------------------
+# Odds movement after each pick (closing-line value) and per-market performance
+# ---------------------------------------------------------------------------
+def _price_now(f: dict, book: str, mk: str):
+    bk = f["books"].get(book)
+    return book_odds(bk, mk) if bk else None
+
+
+def update_picks_log(picks: list, tickets: dict, fixtures: list, history: dict, now: datetime) -> dict:
+    """Log each recommended selection once (price when picked), keep updating its price until kickoff
+    (the last price seen = closing price), then settle it. Positive 'clv' = the price shortened after the pick,
+    the best sign that the AI spotted something before the market did."""
+    logd = read_json(PICKS_LOG, {"items": {}}) or {"items": {}}
+    items = logd["items"]
+    ts = now.timestamp()
+    stamp = now.isoformat(timespec="minutes")
+    entries = [(p["fixture_id"], p["market"], p["book"], p["best_odds"], p["prob"], p["match"], p["league"], "pick") for p in picks]
+    for book, by_t in tickets.items():
+        for tl in by_t.values():
+            for t in tl:
+                for l in t["legs"]:
+                    entries.append((l["fixture_id"], l["market"], book, l["odds"], l["prob"], l["match"], l["league"], "ticket"))
+    fx_by_id = {f["id"]: f for f in fixtures}
+    for fid, mk, book, odds, prob, match, league, src in entries:
+        key = f"{fid}|{mk}|{book}"
+        if key not in items:
+            f = fx_by_id.get(fid) or {}
+            items[key] = {"fixture_id": fid, "market": mk, "book": book, "odds": odds, "prob": prob, "match": match,
+                          "league": league, "src": src, "picked_at": stamp, "kickoff": f.get("kickoff"),
+                          "last_odds": odds, "status": "pending"}
+    results = {fid: (int(r["goals_h"]), int(r["goals_a"])) for fid, r in history.items()
+               if r.get("status") == "resolved" and str(r.get("goals_h", "")).strip() != ""}
+    voided = {fid for fid, r in history.items() if r.get("status") == "void"}
+    for it in items.values():
+        f = fx_by_id.get(it["fixture_id"])
+        if f and f["kickoff"] > ts:
+            o = _price_now(f, it["book"], it["market"])
+            if o:
+                it["last_odds"] = o
+        if it["status"] == "pending":
+            if it["fixture_id"] in voided:
+                it["status"] = "void"
+            elif it["fixture_id"] in results:
+                h, a = results[it["fixture_id"]]
+                it["status"] = "won" if MARKETS[it["market"]][2](h, a) else "lost"
+                it["score"] = f"{h}-{a}"
+            elif it.get("kickoff") and ts - it["kickoff"] > 7 * 86400:
+                it["status"] = "void"
+        if it.get("last_odds") and it.get("odds"):
+            it["clv"] = round(it["odds"] / it["last_odds"] - 1, 4)
+    cutoff = ts - 90 * 86400
+    logd["items"] = {k: v for k, v in items.items() if (v.get("kickoff") or ts) > cutoff}
+    write_json(PICKS_LOG, logd)
+
+    def agg(rows):
+        settled = [r for r in rows if r["status"] in ("won", "lost")]
+        n = len(settled)
+        clvs = [r["clv"] for r in rows if r.get("clv") is not None and (r.get("kickoff") or 0) < ts]
+        won = sum(1 for r in settled if r["status"] == "won")
+        profit = sum((r["odds"] - 1) if r["status"] == "won" else -1 for r in settled)
+        return {"n": n, "won": won, "hit_rate": round(won / n, 3) if n else None,
+                "expected_hit_rate": round(sum(r["prob"] for r in settled) / n, 3) if n else None,
+                "roi": round(profit / n, 3) if n else None, "profit_units": round(profit, 2),
+                "clv_n": len(clvs), "avg_clv": round(sum(clvs) / len(clvs), 4) if clvs else None,
+                "beat_close": round(sum(1 for c in clvs if c > 0) / len(clvs), 3) if clvs else None}
+    rows = list(logd["items"].values())
+    markets = {}
+    for mk in MARKETS:
+        r = agg([x for x in rows if x["market"] == mk])
+        # stop recommending a market only on clear evidence: 40+ results, losing 15 %+ and prices drifting against us
+        r["blocked"] = bool(r["n"] >= 40 and (r["roi"] or 0) < -0.15 and (r["avg_clv"] or 0) < 0)
+        r["label"] = MARKETS[mk][0]
+        markets[mk] = r
+    leagues = {}
+    for lg in {x["league"] for x in rows}:
+        r = agg([x for x in rows if x["league"] == lg])
+        if r["n"] >= 5:
+            leagues[lg] = r
+    perf = {"updated": stamp, "all": agg(rows), "picks_only": agg([x for x in rows if x["src"] == "pick"]),
+            "markets": markets,
+            "best_leagues": sorted(({"league": k, **v} for k, v in leagues.items()), key=lambda r: -(r["roi"] or -9))[:8],
+            "worst_leagues": sorted(({"league": k, **v} for k, v in leagues.items()), key=lambda r: (r["roi"] or 9))[:8],
+            "recent": sorted(rows, key=lambda r: -(r.get("kickoff") or 0))[:60]}
+    write_json(PERF_FILE, perf)
+    return perf
+
+
+# ---------------------------------------------------------------------------
 # AI briefing
 # ---------------------------------------------------------------------------
 def rule_briefing(picks: list, tickets: dict) -> dict:
@@ -278,6 +384,7 @@ def ai_briefing(picks: list, tickets: dict, movers: list, stats: dict, claude_fn
              "sample_tickets": {b: {t: tl[:2] for t, tl in by_t.items()} for b, by_t in tickets.items()},
              "biggest_odds_drops": movers[:6],
              "model_track_record": (stats.get("live") or {}).get("last_200"),
+             "pick_performance": {k: v for k, v in (read_json(PERF_FILE, {}) or {}).items() if k in ("all", "markets")},
              "model_backtest": ((stats.get("baseline") or {}).get("holdout") or {}).get("1x2")}
     prompt = ("You are an experienced, honest football betting analyst advising one person in Nigeria. "
               "Using ONLY the JSON facts below, write today's briefing. Be practical and specific, but never "
@@ -309,6 +416,13 @@ def build_all(fixtures: list, history: dict, stats: dict, now: datetime, claude_
               for f in sorted(fixtures, key=lambda f: -f["max_drop"])[:8] if f["max_drop"] >= 3]
     briefing = ai_briefing(picks, tickets, movers, stats, claude_fn)
     track = update_track_record(tickets, history, now)
+    try:
+        perf = update_picks_log(picks, tickets, fixtures, history, now)
+        track["performance"] = {k: v for k, v in perf.items() if k != "recent"}
+        track["recent_picks"] = [{k: r.get(k) for k in ("match", "market", "book", "odds", "last_odds", "clv", "status", "score", "prob")}
+                                 for r in perf["recent"][:40]]
+    except Exception as exc:
+        log.warning("Pick performance failed: %s", exc)
     n = sum(len(tl) for by_t in tickets.values() for tl in by_t.values())
     log.info("Tickets: %d built across %d bookmakers; %d best picks", n, len(tickets), len(picks))
     return ({"tickets": tickets, "best_picks": picks, "briefing": briefing, "targets": TARGETS}, track)

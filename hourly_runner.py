@@ -33,6 +33,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from sa_espn import combined_history, frame_for_model, lineups_for, update_history
 from sa_core import (DATA, DEPLOY, FEATURES, MODELS, ROOT, UTC, WAT, OnlineLearner, build_state, clean_num, devig,
                      download_football_data, fetch_clubelo, http_get, is_special_side, log, match_fixture_to_teams,
                      name_sim, norm_team, now_utc, read_json, team_key, to_online, write_json, _session)
@@ -65,6 +66,7 @@ HISTORY_FILE = DATA / "history_log.csv"
 STATS_FILE = DATA / "model_stats.json"
 INSIGHTS_FILE = DATA / "insights_cache.json"
 NEWS_FILE = DATA / "news_cache.json"
+INJ_FILE = DATA / "injuries_cache.json"
 APIF_FILE = DATA / "api_football_cache.json"
 BUDGET_FILE = DATA / "api_budget.json"
 STATUS_FILE = DATA / "book_status.json"
@@ -493,19 +495,46 @@ def online_weight(stats: dict) -> float:
     return 0.3 if live["brier_online"] < live["brier_xgb"] else 0.0
 
 
+def score_matrix(lh: float, la: float, rho: float, maxg: int = 10) -> np.ndarray:
+    from scipy.stats import poisson
+    g = np.arange(maxg + 1)
+    m = np.outer(poisson.pmf(g, lh), poisson.pmf(g, la))
+    m[0, 0] *= max(0.0, 1 - lh * la * rho)
+    m[0, 1] *= max(0.0, 1 + lh * rho)
+    m[1, 0] *= max(0.0, 1 + la * rho)
+    m[1, 1] *= max(0.0, 1 - rho)
+    return m / m.sum()
+
+
 def predict(bundle, online, x: dict, w_online: float) -> dict:
     out = {}
     if bundle:
-        df = pd.DataFrame([[x.get(k, np.nan) for k in FEATURES]], columns=FEATURES, dtype="float64")
+        feats = bundle.get("features") or FEATURES
+        df = pd.DataFrame([[x.get(k, np.nan) for k in feats]], columns=feats, dtype="float64")
         p = bundle["models"]["1x2"].predict_proba(df)[0]
         out["xgb"] = {"p1": float(p[0]), "px": float(p[1]), "p2": float(p[2]),
                       "o25": float(bundle["models"]["o25"].predict_proba(df)[0][1]),
                       "btts": float(bundle["models"]["btts"].predict_proba(df)[0][1])}
+        g = bundle.get("goals")
+        if g:
+            lh, la = float(g["home"].predict(df)[0]), float(g["away"].predict(df)[0])
+            m = score_matrix(lh, la, g["rho"])
+            tot = np.add.outer(np.arange(m.shape[0]), np.arange(m.shape[1]))
+            gp = {"p1": float(np.tril(m, -1).sum()), "px": float(np.trace(m)), "p2": float(np.triu(m, 1).sum()),
+                  "o25": float(m[tot >= 3].sum()), "btts": float(m[1:, 1:].sum())}
+            w = g.get("weights", {})
+            for k in ("p1", "px", "p2"):
+                out["xgb"][k] = (1 - w.get("1x2", 0)) * out["xgb"][k] + w.get("1x2", 0) * gp[k]
+            out["xgb"]["o25"] = (1 - w.get("o25", 0)) * out["xgb"]["o25"] + w.get("o25", 0) * gp["o25"]
+            out["xgb"]["btts"] = (1 - w.get("btts", 0)) * out["xgb"]["btts"] + w.get("btts", 0) * gp["btts"]
+            flat = sorted(((m[i, j], f"{i}-{j}") for i in range(6) for j in range(6)), reverse=True)[:3]
+            out["goals"] = {"xg_home": round(lh, 2), "xg_away": round(la, 2),
+                            "scores": [{"score": s_, "p": round(float(v), 3)} for v, s_ in flat]}
     if online and bundle:
         out["online"] = online.predict(to_online(x, bundle["medians"]))
     if "xgb" in out and "online" in out:
         w = w_online
-        out["blend"] = {k: (1 - w) * out["xgb"][k] + w * out["online"][k] for k in out["xgb"]}
+        out["blend"] = {k: (1 - w) * out["xgb"][k] + w * out["online"][k] for k in ("p1", "px", "p2", "o25", "btts")}
         s = out["blend"]["p1"] + out["blend"]["px"] + out["blend"]["p2"]
         for k in ("p1", "px", "p2"):
             out["blend"][k] /= s
@@ -703,22 +732,53 @@ def tavily_news(query: str) -> list:
         return []
 
 
+def apif_injuries(date: str) -> list:
+    """All injured / suspended players for one day (one API call per day, refreshed every 6 hours)."""
+    cache = read_json(INJ_FILE, {}) or {}
+    ent = cache.get(date)
+    if ent and time.time() - ent["ts"] < 6 * 3600:
+        return ent["items"]
+    resp = api_football("injuries", {"date": date, "timezone": "Africa/Lagos"})
+    if resp is None:
+        return ent["items"] if ent else []
+    items = [{"team": (p.get("team") or {}).get("name", ""), "fixture": (p.get("fixture") or {}).get("id"),
+              "ts": (p.get("fixture") or {}).get("timestamp"), "name": (p.get("player") or {}).get("name"),
+              "type": (p.get("player") or {}).get("type"), "reason": (p.get("player") or {}).get("reason")} for p in resp]
+    cache[date] = {"ts": time.time(), "items": items}
+    cutoff = (now_utc() - timedelta(days=2)).strftime("%Y-%m-%d")
+    write_json(INJ_FILE, {d: v for d, v in cache.items() if d >= cutoff})
+    return items
+
+
 def injuries_for(fx: dict) -> dict:
     """{'home': [...], 'away': [...]} of players listed as missing/doubtful by API-Football."""
     if not API_FOOTBALL_KEY:
         return {}
     day = datetime.fromtimestamp(fx["kickoff"], WAT).date().isoformat()
-    it = find_apif(apif_fixtures(day, 6), fx["home"], fx["away"], fx["kickoff"])
-    if not it:
-        return {}
-    resp = api_football("injuries", {"fixture": it["id"]}) or []
-    out = {"home": [], "away": [], "fixture_id": it["id"]}
-    nh = norm_team(it["home"])
-    for p in resp:
-        side = "home" if name_sim(norm_team((p.get("team") or {}).get("name", "")), nh) >= 0.8 else "away"
-        pl = p.get("player") or {}
-        out[side].append({"name": pl.get("name"), "type": pl.get("type"), "reason": pl.get("reason")})
-    return out
+    nh, na = norm_team(fx["home"]), norm_team(fx["away"])
+    out = {"home": [], "away": []}
+    for p in apif_injuries(day):
+        if p.get("ts") and abs(int(p["ts"]) - fx["kickoff"]) > 3 * 3600:
+            continue
+        nt = norm_team(p["team"])
+        side = "home" if name_sim(nt, nh) >= 0.85 else "away" if name_sim(nt, na) >= 0.85 else None
+        if side:
+            out[side].append({"name": p["name"], "type": p["type"], "reason": p["reason"]})
+    return out if (out["home"] or out["away"]) else {}
+
+
+def lineup_adjust(probs: dict, lu: dict | None) -> tuple[dict, str | None]:
+    """Confirmed line-up: each regular starter left out trims that side's win chance by 3 % (max 15 %)."""
+    if not probs or not lu or not lu.get("announced"):
+        return probs, None
+    mh, ma = len(lu.get("home_missing_regulars") or []), len(lu.get("away_missing_regulars") or [])
+    if not mh and not ma:
+        return probs, None
+    p1, px, p2 = probs["p1"], probs["px"], probs["p2"]
+    d1, d2 = p1 * min(0.15, 0.03 * mh), p2 * min(0.15, 0.03 * ma)
+    p1, p2, px = p1 - d1 + d2 * 0.6, p2 - d2 + d1 * 0.6, px + (d1 + d2) * 0.4
+    s_ = p1 + px + p2
+    return dict(probs, p1=p1 / s_, px=px / s_, p2=p2 / s_), f"{mh} home and {ma} away regular starters left out"
 
 
 def news_adjust(probs: dict, inj: dict) -> tuple[dict, str | None]:
@@ -894,7 +954,7 @@ def write_manifest():
 def write_chat_files():
     """Copies the analyst chat (and the Bet9ja hosting reader) into deploy/; the API key goes only into
     chat-config.php on your hosting - it is never committed to GitHub."""
-    for name in ("chat.php", "bet9ja_feed.php"):
+    for name in ("chat.php", "bet9ja_feed.php", "ticket.php", "ticket_lib.php"):
         src = ROOT / "host" / name
         if src.exists():
             (DEPLOY / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
@@ -927,10 +987,17 @@ def main() -> int:
     # statistics + models
     try:
         fd = download_football_data(seasons=2, refresh_hours=12)
+        try:
+            espn = update_history(max_days=20, budget_s=150)
+            settle = pd.concat([fd, frame_for_model(espn, fd, all_leagues=True)], ignore_index=True)
+            fd = combined_history(fd, espn)
+        except Exception as exc:
+            log.warning("ESPN history unavailable: %s", exc)
+            espn, settle = pd.DataFrame(), fd
         fb = build_state(fd)
     except Exception as exc:
         log.warning("Team statistics unavailable this run: %s", exc)
-        fd, fb = pd.DataFrame(), None
+        fd, fb, espn, settle = pd.DataFrame(), None, pd.DataFrame(), pd.DataFrame()
     clubelo = fetch_clubelo()
     clubelo_norm = {norm_team(k): (k, v) for k, v in clubelo.items() if not k.startswith("_")}
     bundle, online = load_models()
@@ -941,6 +1008,12 @@ def main() -> int:
     history = load_history()
     active_after = pd.Timestamp((now - timedelta(days=400)).replace(tzinfo=None))
 
+    try:
+        lineups = lineups_for(clusters, espn, now) if fb is not None else {}
+    except Exception as exc:
+        log.warning("Line-up check failed: %s", exc)
+        lineups = {}
+
     fixtures = []
     for c in clusters:
         books, market = {}, np.zeros(3)
@@ -950,7 +1023,7 @@ def main() -> int:
             market += (p1, px, p2)
             over_sum += over
             books[b] = {"open": m["open"], "curr": m["curr"], "drop": m["drop"], "max_drop": m["max_drop"],
-                        "extra": m.get("extra", {})}
+                        "extra": m.get("extra", {}), "eid": m.get("id")}
             for k in ("1", "x", "2"):
                 if k not in best or m["curr"][k] > best[k]["odd"]:
                     best[k] = {"odd": m["curr"][k], "book": b}
@@ -979,13 +1052,23 @@ def main() -> int:
             ce[side] = hit[1]["elo"] if hit else None
         fx["clubelo"] = ce if any(ce.values()) else None
 
+        def pair_prob(a, b):
+            vals = []
+            for bk in books.values():
+                ex = bk.get("extra") or {}
+                if ex.get(a) and ex.get(b):
+                    vals.append((1 / ex[a]) / (1 / ex[a] + 1 / ex[b]))
+            return sum(vals) / len(vals) if vals else None
+        mo25, mgg = pair_prob("O25", "U25"), pair_prob("GG", "NG")
+
         # statistics + model
         special = is_special_side(f"{fx['league']} {fx['country']}")   # women / youth / reserve competitions
         match = match_fixture_to_teams(fb, fx["home"], fx["away"], active_after) if fb and not special else None
         if match:
             hk, ak = team_key(match["country"], match["home"]), team_key(match["country"], match["away"])
             x = fb.features(hk, ak)
-            x.update({"mkt_p1": mkt["p1"], "mkt_px": mkt["px"], "mkt_p2": mkt["p2"], "mkt_overround": over_sum / n})
+            x.update({"mkt_p1": mkt["p1"], "mkt_px": mkt["px"], "mkt_p2": mkt["p2"], "mkt_overround": over_sum / n,
+                      "mkt_o25": mo25 if mo25 is not None else np.nan})
             preds = predict(bundle, online, x, w_online) if bundle else {}
             l10h, l10a = list(fb.last10[hk]), list(fb.last10[ak])
             fx["stats"] = {
@@ -1003,9 +1086,14 @@ def main() -> int:
                 "h2h": fb.h2h_summary(hk, ak), "games_home": len(l10h), "games_away": len(l10a),
             }
             fx["elo"] = {"home": round(x["elo_home"]), "away": round(x["elo_away"])}
+            fx["stats"].update({"home_xg10": clean_num(x.get("h_xg10"), 2), "home_xga10": clean_num(x.get("h_xga10"), 2),
+                                "away_xg10": clean_num(x.get("a_xg10"), 2), "away_xga10": clean_num(x.get("a_xga10"), 2)})
+            if preds.get("goals"):
+                fx["goals"] = preds["goals"]
             if preds.get("blend"):
                 fx["model"] = {k: round(v, 4) for k, v in preds["blend"].items()}
-                fx["model_parts"] = {k: {kk: round(vv, 4) for kk, vv in v.items()} for k, v in preds.items() if k != "blend"}
+                fx["model_parts"] = {k: {kk: round(vv, 4) for kk, vv in v.items()} for k, v in preds.items()
+                                     if k in ("xgb", "online")}
                 # pending row for learning (last pre-kickoff snapshot wins)
                 history[c["id"]] = {
                     "fixture_id": c["id"], "kickoff": c["kickoff"], "home": fx["home"], "away": fx["away"],
@@ -1020,20 +1108,18 @@ def main() -> int:
         # Final probabilities = 50 % model + 50 % bookmakers' fair prices (for every market that has prices).
         # This keeps picks realistic where the model is badly calibrated (e.g. goals in very one-sided games).
         if fx["model"]:
-            def pair_prob(a, b):
-                vals = []
-                for bk in books.values():
-                    ex = bk.get("extra") or {}
-                    if ex.get(a) and ex.get(b):
-                        vals.append((1 / ex[a]) / (1 / ex[a] + 1 / ex[b]))
-                return sum(vals) / len(vals) if vals else None
-            mo25, mgg = pair_prob("O25", "U25"), pair_prob("GG", "NG")
             fx["market_goals"] = {"o25": clean_num(mo25, 4), "btts": clean_num(mgg, 4)}
             mdl = fx["model"]
             fin = {k: 0.5 * mdl[k] + 0.5 * mkt[k] for k in ("p1", "px", "p2")}
             fin["o25"] = 0.5 * mdl["o25"] + 0.5 * mo25 if mo25 is not None else mdl["o25"]
             fin["btts"] = 0.5 * mdl["btts"] + 0.5 * mgg if mgg is not None else mdl["btts"]
             fx["model_only"] = mdl
+            lu = lineups.get(c["id"])
+            if lu:
+                fx["lineup"] = lu
+                fin, note = lineup_adjust(fin, lu)
+                if note:
+                    fx["lineup_note"] = note
             fx["model"] = {k: round(v, 4) for k, v in fin.items()}
         # value edge vs best available price
         probs = fx["model"] or {"p1": mkt["p1"], "px": mkt["px"], "p2": mkt["p2"]}
@@ -1042,10 +1128,12 @@ def main() -> int:
         fx["edges"] = {k: round(v, 4) for k, v in edges.items()}
         fx["value_edge"] = round(edges[vk], 4) if fx["model"] else None
         fx["value_pick"] = vk if fx["model"] and edges[vk] >= 0.03 and probs[{"1": "p1", "x": "px", "2": "p2"}[vk]] >= 0.2 else None
+        if c["id"] in lineups and "lineup" not in fx:
+            fx["lineup"] = lineups[c["id"]]
         fixtures.append(fx)
 
     # learning from finished matches
-    learned = resolve_and_learn(history, online, fd, now, stats)
+    learned = resolve_and_learn(history, online, settle, now, stats)
     if online is not None:
         with open(MODELS / "online_model.pkl", "wb") as fh:
             pickle.dump(online, fh)
@@ -1094,6 +1182,8 @@ def main() -> int:
                                                                 "books": BOOKS}))
     write_json(DEPLOY / "track_record.json", dict(track, meta={"last_updated_wat": meta["last_updated_wat"]}))
     write_chat_files()
+    perf = read_json(DATA / "market_perf.json", {}) or {}
+    write_json(DEPLOY / "market_perf_public.json", {"markets": perf.get("markets", {}), "updated": perf.get("updated")})
     public_stats = {k: v for k, v in stats.items() if k != "live"}
     public_stats["live"] = {k: v for k, v in (stats.get("live") or {}).items() if k != "records"}
     write_json(DEPLOY / "model_stats.json", public_stats)
@@ -1102,6 +1192,9 @@ def main() -> int:
     (DEPLOY / ".htaccess").write_text(
         "# Serve fresh data files (no caching)\n"
         "DirectoryIndex index.html\n"
+        "<FilesMatch \"^(chat-memory\\.json|chat-config\\.php|\\.update-state\\.json)$\">\n"
+        "  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n"
+        "</FilesMatch>\n"
         "<IfModule mod_headers.c>\n"
         "  <FilesMatch \"\\.json$\">\n"
         "    Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n"
