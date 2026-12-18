@@ -509,7 +509,7 @@ COUNTRY_ALIASES = {"united states": "USA", "usa": "USA", "korea republic": "Sout
 def _pool_for(country: str | None, pools) -> str | None:
     if not country:
         return None
-    c = str(country).strip()
+    c = re.sub(r"\s+amateur$", "", str(country).strip(), flags=re.I)     # 'England Amateur' -> England
     c = COUNTRY_ALIASES.get(c.lower(), c)
     for p in pools:
         if p.lower() == c.lower():
