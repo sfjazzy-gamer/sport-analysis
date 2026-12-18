@@ -78,6 +78,31 @@ td.best .cur{color:var(--green)}td.na{color:var(--muted)}
 .risk.low{background:var(--greensoft);color:var(--green)}.risk.medium{background:#fff4d6;color:#7a5a00}.risk.high{background:var(--redsoft);color:var(--red)}
 .empty{background:var(--card);border:1px dashed var(--line);border-radius:var(--r);padding:26px;text-align:center;color:var(--muted)}
 .more{display:block;margin:12px auto 24px;min-height:44px;padding:0 20px;border-radius:10px;border:1px solid var(--teal);background:var(--card);color:var(--teal);font:inherit;font-weight:700;cursor:pointer}
+
+.views{position:sticky;top:0;z-index:30;background:var(--bg);padding:10px 0 4px}
+.views .tabs{gap:6px}
+.vw{display:none}.vw.on{display:block}
+.brief{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--sun);border-radius:var(--r);padding:12px 14px;margin:12px 0}
+.brief h3{margin:0 0 6px;font-size:17px}.brief ul{margin:6px 0;padding-left:18px}.brief p{margin:6px 0}
+.pick{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+.big{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:20px}
+.tk{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}
+.tk .hd{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.leg{display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:7px 0;border-top:1px dashed var(--line);font-size:13.5px}
+.leg .m{font-weight:700}.leg .o{font-weight:800;font-family:"Bricolage Grotesque",sans-serif}
+.stbox{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}
+.stbox div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.stbox b{display:block;font-family:"Bricolage Grotesque",sans-serif;font-size:20px}
+.gd{color:var(--green);font-weight:700}.bd2{color:var(--red);font-weight:700}
+.chat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:10px;min-height:60vh}
+.msgs{flex:1;display:flex;flex-direction:column;gap:10px;overflow-y:auto;max-height:62vh}
+.msg{padding:10px 12px;border-radius:14px;max-width:92%;white-space:pre-wrap;font-size:14.5px}
+.msg.u{align-self:flex-end;background:var(--teal);color:#fff;border-bottom-right-radius:4px}
+.msg.a{align-self:flex-start;background:var(--tealsoft);color:var(--ink);border-bottom-left-radius:4px}
+.msg.a a{color:var(--teal)}
+.ask{display:flex;gap:8px}.ask textarea{flex:1;min-height:48px;max-height:140px;padding:10px;border:1px solid var(--line);border-radius:12px;font:inherit;background:var(--card);color:var(--ink);resize:vertical}
+.ask button,.btnp{min-height:48px;padding:0 16px;border:none;border-radius:12px;background:var(--teal);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.sugg{display:flex;flex-wrap:wrap;gap:6px}.sugg button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 0 30px}
 @media (max-width:720px){.ai{grid-template-columns:repeat(3,1fr);gap:6px}.ai div{padding:6px 8px}.ai b{font-size:16px}.ai span{font-size:10.5px;line-height:1.2;display:block}.probs{grid-template-columns:repeat(3,1fr)}.teams{font-size:16px}header::after{width:140px;height:140px;right:-50px;top:-50px}}
 </style>
@@ -95,6 +120,43 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 0 30px}
 </header>
 
 <main class="wrap">
+  <nav class="views" aria-label="Sections"><div class="tabs" id="views">
+    <button class="tab" data-v="matches" aria-selected="true">Matches</button>
+    <button class="tab" data-v="picks" aria-selected="false">Best Picks</button>
+    <button class="tab" data-v="tickets" aria-selected="false">Tickets</button>
+    <button class="tab" data-v="track" aria-selected="false">Track Record</button>
+    <button class="tab" data-v="ask" aria-selected="false">Ask the Analyst</button>
+  </div></nav>
+
+  <section class="vw" id="v-picks"></section>
+  <section class="vw" id="v-tickets">
+    <div class="controls">
+      <div class="tabs" id="tkBooks"></div>
+      <div class="tabs" id="tkTarget">
+        <button class="tab" data-t="2" aria-selected="true">About 2.00 odds</button>
+        <button class="tab" data-t="10" aria-selected="false">About 10.00 odds</button>
+      </div>
+      <div class="sum">Each ticket uses that bookmaker's own prices and different matches. Win chance = the AI's estimate that every selection wins. Most 10-odds tickets lose – stake small.</div>
+    </div>
+    <div id="tkList"></div>
+  </section>
+  <section class="vw" id="v-track"></section>
+  <section class="vw" id="v-ask">
+    <div class="chat">
+      <div class="sum">Ask anything: best games today, a specific match, why odds are dropping, how to build a ticket. The analyst reads the tracker's live data and researches the web itself.</div>
+      <div class="sugg" id="sugg">
+        <button>What are your best 3 picks for today and why?</button>
+        <button>Which odds drops look like real money?</button>
+        <button>Build me a safe 2-odds ticket on SportyBet</button>
+        <button>Any injury news I should know for tomorrow's big matches?</button>
+      </div>
+      <div class="msgs" id="msgs"></div>
+      <div class="row" id="pwRow"><input type="password" id="pw" placeholder="Analyst password (CHAT_PASSWORD)" autocomplete="current-password"></div>
+      <div class="ask"><textarea id="askBox" placeholder="Type your question…"></textarea><button id="askBtn">Ask</button></div>
+    </div>
+  </section>
+
+  <div class="vw on" id="v-matches">
   <section class="controls" aria-label="Filters">
     <div class="tabs" id="days" role="tablist"></div>
     <div class="row">
@@ -114,6 +176,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 0 30px}
   </section>
   <section id="list"><div class="empty">Loading…</div></section>
   <button class="more" id="more" hidden>Show more</button>
+  </div>
 </main>
 <footer class="wrap">Odds: SportyBet, Bet9ja, BetKing, Betano (1X2). Stats: football-data.co.uk, ClubElo. Probabilities are estimates, not certainties.
 For personal analysis only · 18+ · Bet responsibly.</footer>
@@ -134,9 +197,12 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
   function get(url) { return fetch(url + "?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
 
   function load() {
-    Promise.all([get("odds.json"), get("analysis.json").catch(function () { return {}; }), get("model_stats.json").catch(function () { return {}; })])
+    Promise.all([get("odds.json"), get("analysis.json").catch(function () { return {}; }), get("model_stats.json").catch(function () { return {}; }),
+                 get("tickets.json").catch(function () { return {}; }), get("track_record.json").catch(function () { return {}; })])
       .then(function (r) {
         D.meta = r[0].meta || {}; D.insights = (r[1] && r[1].insights) || {}; D.stats = r[2] || {};
+        D.tix = r[3] || {}; D.track = r[4] || {};
+        picksView(); ticketsView(); trackView();
         var now = Date.now() / 1000;
         D.fixtures = (r[0].fixtures || []).filter(function (f) { return f.kickoff > now; });
         header(); days(); leagues(); render();
@@ -292,6 +358,114 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
   $("modelOnly").addEventListener("change", function () { S.modelOnly = this.checked; S.limit = PAGE; render(); });
   $("more").addEventListener("click", function () { S.limit += PAGE; render(); });
   $("list").addEventListener("click", function (e) { var b = e.target.closest(".drawer-btn"); if (!b) return; var id = b.getAttribute("data-id"); open[id] = !open[id]; render(); });
+
+  // ---------- views ----------
+  $("views").addEventListener("click", function (e) {
+    var b = e.target.closest(".tab"); if (!b) return;
+    var v = b.getAttribute("data-v");
+    Array.prototype.forEach.call(this.children, function (t) { t.setAttribute("aria-selected", t === b); });
+    ["matches", "picks", "tickets", "track", "ask"].forEach(function (k) { $("v-" + k).classList.toggle("on", k === v); });
+  });
+  var MK = { "1": "Home win", x: "Draw", "2": "Away win" };
+
+  function briefingHtml() {
+    var b = (D.tix || {}).briefing; if (!b) return "";
+    var h = '<div class="brief"><h3>AI briefing ' + (b.source === "claude" ? "✦" : "") + "</h3><p>" + esc(b.summary || "") + "</p>";
+    if (b.top_picks && b.top_picks.length) h += "<p><b>Top picks</b></p><ul>" + b.top_picks.map(function (p) { return "<li><b>" + esc(p.match) + "</b> – " + esc(p.selection) + ": " + esc(p.why) + "</li>"; }).join("") + "</ul>";
+    if (b.advice && b.advice.length) h += "<p><b>What to do</b></p><ul>" + b.advice.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";
+    if (b.avoid && b.avoid.length) h += "<p><b>Avoid</b></p><ul>" + b.avoid.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";
+    if (b.sources && b.sources.length) h += '<p class="meta">Researched: ' + b.sources.map(function (s) { return '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.title) + "</a>"; }).join(" · ") + "</p>";
+    return h + "</div>";
+  }
+
+  function picksView() {
+    var p = (D.tix || {}).best_picks || [];
+    var h = briefingHtml() + '<h2 class="day">Best single selections</h2>';
+    if (!p.length) h += '<div class="empty">No strong selections right now.</div>';
+    p.forEach(function (x, i) {
+      h += '<article class="card"><div class="pick"><div><div class="meta">#' + (i + 1) + " · " + esc(x.kickoff_wat) + " WAT · " + esc(x.league) + "</div>" +
+        '<div class="teams">' + esc(x.match) + '</div><div><span class="pill green">' + esc(x.label) + "</span>" +
+        '<span class="pill">Best ' + odd(x.best_odds) + " at " + esc(NAMES[x.book] || x.book) + '</span><span class="pill">Fair odds ' + odd(x.fair_odds) + "</span></div>" +
+        '<div class="meta" style="margin-top:4px">' + esc(x.reason) + "</div></div>" +
+        '<div style="text-align:right"><div class="big">' + pct(x.prob) + '</div><div class="meta">AI chance</div><div class="meta">edge ' + (x.ev > 0 ? "+" : "") + (x.ev * 100).toFixed(1) + "%</div></div></div></article>";
+    });
+    $("v-picks").innerHTML = h;
+  }
+
+  var TK = { book: null, t: "2" };
+  function ticketsView() {
+    var all = (D.tix || {}).tickets || {}, books = Object.keys(all);
+    if (!TK.book || books.indexOf(TK.book) < 0) TK.book = books[0] || null;
+    $("tkBooks").innerHTML = books.map(function (b) { return '<button class="tab" data-b="' + b + '" aria-selected="' + (b === TK.book) + '">' + esc(NAMES[b] || b) + "</button>"; }).join("");
+    var list = TK.book ? (all[TK.book][TK.t] || []) : [];
+    if (!list.length) { $("tkList").innerHTML = '<div class="empty">No tickets for this bookmaker and target right now.</div>'; return; }
+    $("tkList").innerHTML = list.map(function (t, i) {
+      return '<article class="tk"><div class="hd"><div><b>Ticket ' + (i + 1) + "</b> · " + t.legs.length + ' selections · first kickoff ' + esc(t.first_kickoff_wat) + ' WAT</div><div><span class="pill">Total odds ' + t.total_odds.toFixed(2) +
+        '</span><span class="pill ' + (t.win_prob >= 0.3 ? "green" : "red") + '">AI win chance ' + pct(t.win_prob, 1) + "</span></div></div>" +
+        t.legs.map(function (l) {
+          return '<div class="leg"><div><div class="m">' + esc(l.match) + '</div><div class="meta">' + esc(l.kickoff_wat) + " · " + esc(l.league) + " · " + esc(l.label) + "</div></div>" +
+            '<div class="meta">' + pct(l.prob) + '</div><div class="o">' + odd(l.odds) + "</div></div>";
+        }).join("") + '<div class="meta">Expected return per ₦100: ₦' + Math.round((1 + t.ev) * 100) + " (below ₦100 means the bookmaker's margin outweighs the edge)</div></article>";
+    }).join("");
+  }
+  $("tkBooks").addEventListener("click", function (e) { var b = e.target.closest(".tab"); if (!b) return; TK.book = b.getAttribute("data-b"); ticketsView(); });
+  $("tkTarget").addEventListener("click", function (e) {
+    var b = e.target.closest(".tab"); if (!b) return; TK.t = b.getAttribute("data-t");
+    Array.prototype.forEach.call(this.children, function (x) { x.setAttribute("aria-selected", x === b); }); ticketsView();
+  });
+
+  function trackView() {
+    var tr = D.track || {}, live = (D.stats.live || {}), l = live.last_200 || {}, b = ((D.stats.baseline || {}).holdout || {})["1x2"] || {};
+    var h = '<h2 class="day">Is the AI learning?</h2><div class="stbox">' +
+      "<div><b>" + (l.n || 0) + "</b>finished matches checked</div>" +
+      "<div><b>" + pct(l.accuracy, 1) + "</b>AI picked the right 1X2 result</div>" +
+      "<div><b>" + pct(l.market_accuracy, 1) + "</b>bookmakers' favourite was right</div>" +
+      "<div><b>" + (l.brier_blend != null ? l.brier_blend.toFixed(3) : "–") + "</b>AI error score (lower = better)</div>" +
+      "<div><b>" + (l.brier_market != null ? l.brier_market.toFixed(3) : "–") + "</b>bookmakers' error score</div>" +
+      "<div><b>" + (b.accuracy != null ? pct(b.accuracy, 1) : "–") + "</b>back-test accuracy (past seasons)</div></div>" +
+      '<p class="sum">The AI is learning well when its error score falls and stays below the bookmakers\' error score. You need a few hundred finished matches before the numbers mean much.</p>';
+    var days = live.daily || [];
+    if (days.length) h += '<div class="card"><b>Daily accuracy</b>' + days.map(function (d) { return '<div class="leg"><div>' + esc(d.date) + '</div><div class="meta">' + d.n + ' matches</div><div class="o">' + pct(d.accuracy) + "</div></div>"; }).join("") + "</div>";
+    h += '<h2 class="day">Tickets track record</h2>';
+    var ts = tr.tickets_summary || [];
+    if (!ts.length) h += '<div class="empty">The first daily ticket slate is logged now and settled as results come in.</div>';
+    else h += '<div class="card"><div class="otable"><table><tr><th>Bookmaker</th><th>Target</th><th>Settled</th><th>Won</th><th>Hit rate</th><th>AI expected wins</th><th>Profit (units)</th></tr>' +
+      ts.map(function (s) { return "<tr><td>" + esc(NAMES[s.book] || s.book) + "</td><td>" + s.target + "</td><td>" + s.settled + "</td><td>" + s.won + "</td><td>" + (s.hit_rate == null ? "–" : pct(s.hit_rate)) + "</td><td>" + s.expected_wins + '</td><td class="' + (s.profit_units >= 0 ? "gd" : "bd2") + '">' + s.profit_units + "</td></tr>"; }).join("") + "</table></div></div>";
+    var pr = tr.predictions || [];
+    h += '<h2 class="day">Recent predictions vs results</h2>';
+    if (!pr.length) h += '<div class="empty">Results appear here after matches finish.</div>';
+    else h += '<div class="card"><div class="otable"><table><tr><th>Date</th><th>Match</th><th>Score</th><th>AI pick</th><th>O2.5</th><th>GG</th></tr>' +
+      pr.slice(0, 60).map(function (p) {
+        return "<tr><td>" + esc(p.date) + '</td><td style="text-align:left">' + esc(p.match) + "</td><td>" + esc(p.score) + '</td><td class="' + (p.correct ? "gd" : "bd2") + '">' + p.pick + " (" + pct(p.prob) + ')</td><td class="' + (p.o25_hit ? "gd" : "bd2") + '">' + pct(p.o25_prob) + '</td><td class="' + (p.gg_hit ? "gd" : "bd2") + '">' + pct(p.gg_prob) + "</td></tr>";
+      }).join("") + "</table></div></div>";
+    $("v-track").innerHTML = h;
+  }
+
+  // ---------- Ask the Analyst ----------
+  var CHAT = [];
+  try { var savedPw = localStorage.getItem("sa_pw"); if (savedPw) { $("pw").value = savedPw; } } catch (e) {}
+  function addMsg(role, html) { var d = document.createElement("div"); d.className = "msg " + (role === "user" ? "u" : "a"); d.innerHTML = html; $("msgs").appendChild(d); $("msgs").scrollTop = 1e9; return d; }
+  function fmt(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#+\s*(.+)$/gm, "<b>$1</b>"); }
+  function ask(q) {
+    q = (q || "").trim(); if (!q) return;
+    var pw = $("pw").value.trim(); if (!pw) { addMsg("assistant", "Please enter the analyst password first (the CHAT_PASSWORD you saved on GitHub)."); return; }
+    try { localStorage.setItem("sa_pw", pw); } catch (e) {}
+    CHAT.push({ role: "user", content: q }); addMsg("user", esc(q)); $("askBox").value = "";
+    var wait = addMsg("assistant", "Researching and analysing… (this can take up to a minute)");
+    $("askBtn").disabled = true;
+    fetch("chat.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw, messages: CHAT.slice(-12) }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) { wait.innerHTML = "⚠️ " + esc(j.error); CHAT.pop(); return; }
+        CHAT.push({ role: "assistant", content: j.reply });
+        wait.innerHTML = fmt(j.reply) + (j.sources && j.sources.length ? '<div class="meta" style="margin-top:6px">Sources: ' + j.sources.map(function (s) { return '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.title) + "</a>"; }).join(" · ") + "</div>" : "");
+      })
+      .catch(function () { wait.innerHTML = "⚠️ Could not reach the analyst. Check your connection and try again."; CHAT.pop(); })
+      .then(function () { $("askBtn").disabled = false; });
+  }
+  $("askBtn").addEventListener("click", function () { ask($("askBox").value); });
+  $("askBox").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(this.value); } });
+  $("sugg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) ask(b.textContent); });
 
   load();
   setInterval(load, 10 * 60 * 1000);

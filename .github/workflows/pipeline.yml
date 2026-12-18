@@ -27,6 +27,7 @@ jobs:
       API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
       SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CHAT_PASSWORD: ${{ secrets.CHAT_PASSWORD }}
       ANTHROPIC_MODEL: claude-sonnet-5-5
       DROP_THRESHOLD_PCT: "5"
       TOP_N_INSIGHTS: "10"
@@ -55,6 +56,26 @@ jobs:
         if: github.event.schedule == '30 3 * * 1' || inputs.retrain == true || hashFiles('models/trained_model.joblib') == ''
         run: python cloud_train.py --seasons 6
 
+      - name: Prepare FTP folder (adds the ending / if missing)
+        env:
+          RAW_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          d="$(echo "$RAW_DIR" | xargs)"
+          d="${d#/}"; d="${d%/}/"
+          echo "FTP_DIR=$d" >> "$GITHUB_ENV"
+
+      - name: Collect the Bet9ja feed from your hosting (if present)
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          mkdir -p data/feeds
+          HOST="${FTP_SERVER#ftp://}"; HOST="${HOST%/}"
+          curl -s --fail --ssl --insecure --max-time 60 --user "${FTP_USERNAME}:${FTP_PASSWORD}" \
+            "ftp://${HOST}/${FTP_DIR}feed/bet9ja.json" -o data/feeds/bet9ja.json \
+            && echo "Bet9ja feed downloaded" || echo "No Bet9ja feed on the hosting yet"
+
       - name: Hourly odds, learning and AI insights
         run: python hourly_runner.py
 
@@ -69,14 +90,6 @@ jobs:
             git commit -q -m "update: $(TZ=Africa/Lagos date '+%Y-%m-%d %H:%M') WAT"
             for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 10; done
           fi
-
-      - name: Prepare FTP folder (adds the ending / if missing)
-        env:
-          RAW_DIR: ${{ secrets.FTP_REMOTE_DIR }}
-        run: |
-          d="$(echo "$RAW_DIR" | xargs)"
-          d="${d#/}"; d="${d%/}/"
-          echo "FTP_DIR=$d" >> "$GITHUB_ENV"
 
       - name: Upload to Whogohost (FTP, port 21)
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5

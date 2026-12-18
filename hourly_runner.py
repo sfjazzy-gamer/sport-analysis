@@ -87,12 +87,17 @@ def price(v):
     return p if 1.01 <= p <= 1000 else None
 
 
-def event(eid, home, away, league, country, kickoff: datetime, o1, ox, o2):
+EXTRA_KEYS = ("1X", "12", "X2", "O25", "U25", "GG", "NG")
+
+
+def event(eid, home, away, league, country, kickoff: datetime, o1, ox, o2, extra: dict | None = None):
     o = (price(o1), price(ox), price(o2))
     if None in o or not home or not away or UNREAL.search(f"{home} {away} {league}"):
         return None
+    ex = {k: price(v) for k, v in (extra or {}).items() if k in EXTRA_KEYS and price(v)}
     return {"id": str(eid), "home": str(home).strip(), "away": str(away).strip(), "league": str(league or "Other"),
-            "country": str(country or ""), "kickoff": int(kickoff.timestamp()), "odds": {"1": o[0], "x": o[1], "2": o[2]}}
+            "country": str(country or ""), "kickoff": int(kickoff.timestamp()), "odds": {"1": o[0], "x": o[1], "2": o[2]},
+            "extra": ex}
 
 
 def split_name(name: str):
@@ -124,7 +129,7 @@ def parse_time(v) -> datetime | None:
 def fetch_sportybet() -> list:
     out, total = [], None
     base = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1"
-            "&marketId=1&pageSize=100&todayGames=false")
+            "&marketId=1%2C18%2C10%2C29&pageSize=100&todayGames=false")
     hdr = {"Referer": "https://www.sportybet.com/ng/sport/football", "Accept": "application/json"}
     for page in range(1, 31):
         r = http_get(f"{base}&pageNum={page}&_t={int(time.time() * 1000)}", headers=hdr)
@@ -142,16 +147,30 @@ def fetch_sportybet() -> list:
                 found += 1
                 if (e.get("sport") or {}).get("id", "sr:sport:1") != "sr:sport:1":
                     continue
-                odds = {}
+                odds, extra = {}, {}
                 for m in e.get("markets", []) or []:
-                    if str(m.get("id")) == "1" and not m.get("specifier"):
-                        for oc in m.get("outcomes", []) or []:
-                            odds[{"1": "1", "2": "x", "3": "2"}.get(str(oc.get("id")), "?")] = oc.get("odds")
+                    mid, spec = str(m.get("id")), m.get("specifier") or ""
+                    for oc in m.get("outcomes", []) or []:
+                        oid = str(oc.get("id"))
+                        if mid == "1" and not spec:
+                            odds[{"1": "1", "2": "x", "3": "2"}.get(oid, "?")] = oc.get("odds")
+                        elif mid == "10":
+                            k = {"9": "1X", "10": "12", "11": "X2"}.get(oid)
+                            if k:
+                                extra[k] = oc.get("odds")
+                        elif mid == "18" and spec == "total=2.5":
+                            k = {"12": "O25", "13": "U25"}.get(oid)
+                            if k:
+                                extra[k] = oc.get("odds")
+                        elif mid == "29":
+                            k = {"74": "GG", "76": "NG"}.get(oid)
+                            if k:
+                                extra[k] = oc.get("odds")
                 ko = parse_time(e.get("estimateStartTime"))
                 cat = ((e.get("sport") or {}).get("category") or {})
                 ev = ko and event(e.get("eventId"), e.get("homeTeamName"), e.get("awayTeamName"),
                                   (cat.get("tournament") or {}).get("name") or t.get("name"), cat.get("name") or t.get("categoryName"),
-                                  ko, odds.get("1"), odds.get("x"), odds.get("2"))
+                                  ko, odds.get("1"), odds.get("x"), odds.get("2"), extra)
                 if ev:
                     out.append(ev)
         if found == 0 or (total and page * 100 >= total):
@@ -160,7 +179,44 @@ def fetch_sportybet() -> list:
     return out
 
 
+def bet9ja_extra(o: dict) -> dict:
+    ex = {"1X": o.get("S_DC_1X"), "12": o.get("S_DC_12"), "X2": o.get("S_DC_X2"),
+          "O25": o.get("S_OU@2.5_O"), "U25": o.get("S_OU@2.5_U")}
+    for k, v in o.items():           # GG/NG key names vary (e.g. S_GGNG_Y / S_GGNG_N)
+        ku = k.upper()
+        if "GG" in ku and "@" not in ku and "HT" not in ku:
+            if ku.endswith(("_Y", "_GG", "_YES")):
+                ex["GG"] = v
+            elif ku.endswith(("_N", "_NG", "_NO")):
+                ex["NG"] = v
+    return ex
+
+
+def bet9ja_from_host_feed() -> list:
+    """Bet9ja odds collected by bet9ja_feed.php on your own hosting (downloaded by the workflow)."""
+    feed = read_json(DATA / "feeds" / "bet9ja.json", None)
+    if not feed or time.time() - feed.get("ts", 0) > 3 * 3600:
+        raise RuntimeError("Bet9ja refuses GitHub's servers and no recent feed from your hosting was found")
+    out = []
+    for e in feed.get("events", []):
+        ko = parse_time(e.get("kickoff"))
+        ev = ko and event(e.get("id"), e.get("home"), e.get("away"), e.get("league"), e.get("country"), ko,
+                          e.get("o1"), e.get("ox"), e.get("o2"), e.get("extra"))
+        if ev:
+            out.append(ev)
+    log.info("Bet9ja: using the feed from your hosting (%s)", feed.get("updated", "?"))
+    return out
+
+
 def fetch_bet9ja(window_end: datetime) -> list:
+    try:
+        return _fetch_bet9ja_direct(window_end)
+    except RuntimeError as exc:
+        log.info("Bet9ja direct: %s - trying the hosting feed", exc)
+        return bet9ja_from_host_feed()
+
+
+def _fetch_bet9ja_direct(window_end: datetime) -> list:
     hdr = {"Referer": "https://sports.bet9ja.com/", "Accept": "application/json"}
     r = http_get("https://sports.bet9ja.com/desktop/feapi/PalimpsestAjax/GetSports?DISP=0", headers=hdr)
     if r is None or r.status_code != 200 or r.json().get("R") != "OK":
@@ -186,7 +242,7 @@ def fetch_bet9ja(window_end: datetime) -> list:
             ko = parse_time(e.get("STARTDATEUTC") or e.get("STARTDATE"))
             ev = teams and ko and event(e.get("ID"), teams[0], teams[1], e.get("GN") or d.get("GN"),
                                         (e.get("SG") or d.get("SG") or "").strip(), ko,
-                                        o.get("S_1X2_1"), o.get("S_1X2_X"), o.get("S_1X2_2"))
+                                        o.get("S_1X2_1"), o.get("S_1X2_X"), o.get("S_1X2_2"), bet9ja_extra(o))
             if ev:
                 res.append(ev)
         return res
@@ -230,16 +286,22 @@ def fetch_betking() -> list:
     for it in items:
         teams = split_name(it.get("ItemName", ""))
         ko = parse_time(it.get("ItemDate"))
-        odds = {}
+        odds, extra = {}, {}
         for oc in it.get("OddsCollection") or []:
-            if ((oc.get("OddsType") or {}).get("OddsTypeName") or "").strip().upper() == "1X2":
-                for mo in oc.get("MatchOdds") or []:
-                    nm = str((mo.get("OddAttribute") or {}).get("OddName", "")).strip().upper()
-                    if nm in ("1", "X", "2"):
-                        odds[nm.lower()] = (mo.get("Outcome") or {}).get("OddOutcome")
-                break
+            tname = ((oc.get("OddsType") or {}).get("OddsTypeName") or "").strip().upper()
+            for mo in oc.get("MatchOdds") or []:
+                nm = str((mo.get("OddAttribute") or {}).get("OddName", "")).strip().upper()
+                val = (mo.get("Outcome") or {}).get("OddOutcome")
+                if tname == "1X2" and nm in ("1", "X", "2"):
+                    odds[nm.lower()] = val
+                elif tname == "DOUBLE CHANCE" and nm in ("1X", "12", "X2"):
+                    extra[nm] = val
+                elif tname == "TOTAL GOALS 2.5" and nm in ("OVER", "UNDER"):
+                    extra["O25" if nm == "OVER" else "U25"] = val
+                elif tname == "GG/NG" and nm in ("GG", "NG"):
+                    extra[nm] = val
         ev = teams and ko and event(it.get("ItemID"), teams[0], teams[1], it.get("TournamentName"),
-                                    it.get("CategoryName"), ko, odds.get("1"), odds.get("x"), odds.get("2"))
+                                    it.get("CategoryName"), ko, odds.get("1"), odds.get("x"), odds.get("2"), extra)
         if ev:
             out.append(ev)
     return out
@@ -335,7 +397,8 @@ def merge_book(book: str, fetched: list, now: datetime) -> dict:
             merged[e["id"]] = m
             new += 1
         m.update({"home": e["home"], "away": e["away"], "league": e["league"], "country": e["country"],
-                  "kickoff": e["kickoff"], "curr": dict(e["odds"]), "checked": stamp, "seen": True})
+                  "kickoff": e["kickoff"], "curr": dict(e["odds"]), "extra": e.get("extra", {}),
+                  "checked": stamp, "seen": True})
     for m in merged.values():
         m["drop"] = {k: pct_drop(m["open"].get(k), m["curr"].get(k)) for k in ("1", "x", "2")}
         m["max_drop"] = max(0.0, max(m["drop"].values()))
@@ -672,31 +735,54 @@ def news_adjust(probs: dict, inj: dict) -> tuple[dict, str | None]:
     return adj, f"{mh} home and {ma} away players listed as missing"
 
 
-def claude_insight(facts: dict) -> dict | None:
+def claude_json(prompt: str, web_uses: int = 0, max_tokens: int = 1200) -> dict | None:
+    """Ask Claude for a JSON answer. With web_uses > 0 Claude researches the web itself first."""
     if not ANTHROPIC_API_KEY:
         return None
     try:
         import anthropic
         client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
-        prompt = (
-            "You are a careful football betting-market analyst. Using ONLY the facts in the JSON below, "
-            "write a short risk and market-movement summary. Do not invent injuries, results or statistics "
-            "that are not in the facts. Never promise an outcome.\n\n"
-            "Reply with JSON only, no other text, using exactly these keys:\n"
-            '{"headline": "max 12 words", "market_movement": "1-2 sentences", '
-            '"team_news": "1-2 sentences, or \\"No confirmed team news.\\"", '
-            '"model_view": "1-2 sentences comparing the model with the market", '
-            '"risks": ["2-4 short risk points"], "risk_level": "low|medium|high", '
-            '"confidence": "low|medium|high"}\n\nFACTS:\n' + json.dumps(facts, ensure_ascii=False, default=str)
-        )
-        msg = client.messages.create(model=ANTHROPIC_MODEL, max_tokens=700,
-                                     messages=[{"role": "user", "content": prompt}])
-        text = "".join(getattr(b, "text", "") for b in msg.content)
+        kw = {}
+        if web_uses:
+            kw["tools"] = [{"type": "web_search_20260318", "name": "web_search", "max_uses": web_uses}]
+        msg = client.messages.create(model=ANTHROPIC_MODEL, max_tokens=max_tokens,
+                                     messages=[{"role": "user", "content": prompt}], **kw)
+        text, sources = "", []
+        for b in msg.content:
+            if getattr(b, "type", "") == "text":
+                text += b.text
+                for c in getattr(b, "citations", None) or []:
+                    url = getattr(c, "url", None)
+                    if url and url not in [x["url"] for x in sources]:
+                        sources.append({"title": getattr(c, "title", "") or url, "url": url})
         m = re.search(r"\{.*\}", text, re.S)
-        return json.loads(m.group(0)) if m else None
+        if not m:
+            return None
+        out = json.loads(m.group(0))
+        if sources:
+            out["sources"] = sources[:8]
+        return out
     except Exception as exc:
-        log.warning("Claude insight failed: %s", exc)
+        log.warning("Claude call failed: %s", exc)
         return None
+
+
+def claude_insight(facts: dict) -> dict | None:
+    research = "" if SEARCH_API_KEY else (
+        "First search the web for the latest team news, injuries, suspensions and lineup news for this match, "
+        "then use what you find together with the facts. ")
+    prompt = (
+        "You are a careful football betting-market analyst. " + research +
+        "Write a short risk and market-movement summary. Do not invent injuries, results or statistics; "
+        "if you found nothing reliable, say so. Never promise an outcome.\n\n"
+        "Reply with JSON only, no other text, using exactly these keys:\n"
+        '{"headline": "max 12 words", "market_movement": "1-2 sentences", '
+        '"team_news": "1-2 sentences, or \\"No confirmed team news.\\"", '
+        '"model_view": "1-2 sentences comparing the model with the market", '
+        '"risks": ["2-4 short risk points"], "risk_level": "low|medium|high", '
+        '"confidence": "low|medium|high"}\n\nFACTS:\n' + json.dumps(facts, ensure_ascii=False, default=str)
+    )
+    return claude_json(prompt, web_uses=0 if SEARCH_API_KEY else 2, max_tokens=900)
 
 
 def rule_insight(fx: dict) -> dict:
@@ -759,6 +845,26 @@ def build_insights(fixtures: list, now: datetime) -> dict:
     return cache
 
 
+def write_chat_files():
+    """Copies the analyst chat (and the Bet9ja hosting reader) into deploy/; the API key goes only into
+    chat-config.php on your hosting - it is never committed to GitHub."""
+    for name in ("chat.php", "bet9ja_feed.php"):
+        src = ROOT / "host" / name
+        if src.exists():
+            (DEPLOY / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (DEPLOY / "feed").mkdir(exist_ok=True)
+    (DEPLOY / "feed" / ".htaccess").write_text(
+        "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n"
+        "<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n", encoding="utf-8")
+    pw = os.getenv("CHAT_PASSWORD", "").strip()
+    if ANTHROPIC_API_KEY and pw:
+        def q(v):
+            return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
+        cfg = ("<?php\n// Written automatically by the GitHub workflow. Do not share.\nreturn [\n"
+               f"  'api_key' => {q(ANTHROPIC_API_KEY)},\n  'password' => {q(pw)},\n  'model' => {q(ANTHROPIC_MODEL)},\n];\n")
+        (DEPLOY / "chat-config.php").write_text(cfg, encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -799,7 +905,8 @@ def main() -> int:
             (p1, px, p2), over = devig(m["curr"]["1"], m["curr"]["x"], m["curr"]["2"])
             market += (p1, px, p2)
             over_sum += over
-            books[b] = {"open": m["open"], "curr": m["curr"], "drop": m["drop"], "max_drop": m["max_drop"]}
+            books[b] = {"open": m["open"], "curr": m["curr"], "drop": m["drop"], "max_drop": m["max_drop"],
+                        "extra": m.get("extra", {})}
             for k in ("1", "x", "2"):
                 if k not in best or m["curr"][k] > best[k]["odd"]:
                     best[k] = {"odd": m["curr"][k], "book": b}
@@ -829,7 +936,8 @@ def main() -> int:
         fx["clubelo"] = ce if any(ce.values()) else None
 
         # statistics + model
-        match = match_fixture_to_teams(fb, fx["home"], fx["away"], active_after) if fb else None
+        special = is_special_side(f"{fx['league']} {fx['country']}")   # women / youth / reserve competitions
+        match = match_fixture_to_teams(fb, fx["home"], fx["away"], active_after) if fb and not special else None
         if match:
             hk, ak = team_key(match["country"], match["home"]), team_key(match["country"], match["away"])
             x = fb.features(hk, ak)
@@ -888,6 +996,14 @@ def main() -> int:
 
     insights = build_insights(fixtures, now)
 
+    # Best picks, tickets, AI briefing (with its own web research) and track record
+    import tickets as tk
+    briefing_fn = (lambda prompt: claude_json(
+        "Before answering, research the web yourself: latest news, injuries and form for the matches named in the "
+        "facts (and any notable fixtures in the next 3 days). Use what you find. " + prompt,
+        web_uses=5, max_tokens=1800)) if ANTHROPIC_API_KEY else None
+    tickets_out, track = tk.build_all(fixtures, history, stats, now, briefing_fn)
+
     # ---- deploy files ----
     fixtures.sort(key=lambda f: f["kickoff"])
     meta = {"last_updated_wat": fmt_wat(now) + " WAT", "last_updated_utc": now.isoformat(timespec="seconds"),
@@ -898,6 +1014,10 @@ def main() -> int:
     write_json(DEPLOY / "analysis.json", {"meta": {"last_updated_wat": meta["last_updated_wat"], "model": ANTHROPIC_MODEL if ANTHROPIC_API_KEY else "rules",
                                                    "news": bool(SEARCH_API_KEY), "injuries": bool(API_FOOTBALL_KEY)},
                                           "insights": {k: {kk: vv for kk, vv in v.items() if kk not in ("ts", "snapshot_drop")} for k, v in insights.items()}})
+    write_json(DEPLOY / "tickets.json", dict(tickets_out, meta={"last_updated_wat": meta["last_updated_wat"],
+                                                                "books": BOOKS}))
+    write_json(DEPLOY / "track_record.json", dict(track, meta={"last_updated_wat": meta["last_updated_wat"]}))
+    write_chat_files()
     public_stats = {k: v for k, v in stats.items() if k != "live"}
     public_stats["live"] = {k: v for k, v in (stats.get("live") or {}).items() if k != "records"}
     write_json(DEPLOY / "model_stats.json", public_stats)
