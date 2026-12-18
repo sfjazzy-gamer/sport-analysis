@@ -431,7 +431,7 @@ class FeatureBuilder:
                        if not all(v is None or math.isnan(v) for v in parts) else np.nan)
         return f
 
-    def update(self, hkey, akey, hg, ag, hs=np.nan, as_=np.nan, hst=np.nan, ast=np.nan, date=None):
+    def update(self, hkey, akey, hg, ag, hs=np.nan, as_=np.nan, hst=np.nan, ast=np.nan, date=None, xgh=np.nan, xga=np.nan):
         hg, ag = int(hg), int(ag)
         # Elo with goal-difference multiplier
         exp_h = 1 / (1 + 10 ** (-(self.elo[hkey] + ELO_HOME_ADV - self.elo[akey]) / 400))
@@ -443,7 +443,9 @@ class FeatureBuilder:
         o25, btts = float(hg + ag >= 3), float(hg > 0 and ag > 0)
         pts_h = 3 if hg > ag else 1 if hg == ag else 0
         pts_a = 3 if ag > hg else 1 if hg == ag else 0
-        xh, xa = xg_estimate(hs, hst), xg_estimate(as_, ast)
+        # real xG (PitchAPI) when available, otherwise the shot-based estimate
+        xh = float(xgh) if xgh is not None and not pd.isna(xgh) else xg_estimate(hs, hst)
+        xa = float(xga) if xga is not None and not pd.isna(xga) else xg_estimate(as_, ast)
         rec_h = (hg, ag, pts_h, hs, hst, o25, btts, "W" if pts_h == 3 else "D" if pts_h == 1 else "L", xh, xa)
         rec_a = (ag, hg, pts_a, as_, ast, o25, btts, "W" if pts_a == 3 else "D" if pts_a == 1 else "L", xa, xh)
         self.last10[hkey].append(rec_h)
@@ -488,14 +490,15 @@ def build_training_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, FeatureBuilder
                   "y_1x2": 0 if r.hg > r.ag else 1 if r.hg == r.ag else 2,
                   "y_o25": int(r.hg + r.ag >= 3), "y_btts": int(r.hg > 0 and r.ag > 0)})
         rows.append(f)
-        fb.update(hk, ak, r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date)
+        fb.update(hk, ak, r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date, getattr(r, "xg_h", np.nan), getattr(r, "xg_a", np.nan))
     return pd.DataFrame(rows), fb
 
 
 def build_state(df: pd.DataFrame) -> FeatureBuilder:
     fb = FeatureBuilder()
     for r in df.itertuples(index=False):
-        fb.update(team_key(r.country, r.home), team_key(r.country, r.away), r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date)
+        fb.update(team_key(r.country, r.home), team_key(r.country, r.away), r.hg, r.ag, r.hs, r.as_, r.hst, r.ast, r.date,
+                  getattr(r, "xg_h", np.nan), getattr(r, "xg_a", np.nan))
     return fb
 
 

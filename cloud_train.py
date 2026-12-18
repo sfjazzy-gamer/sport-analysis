@@ -31,6 +31,7 @@ from xgboost import XGBRegressor
 from sa_core import (DATA, DEPLOY, FEATURES, FEATURES_V2, MODELS, OnlineLearner, build_training_frame,
                      clean_num, download_football_data, log, now_utc, read_json, to_online, write_json)
 from sa_espn import combined_history, update_history
+from sa_pitch import attach_xg, update_history as pitch_history
 
 MODEL_FILE = MODELS / "trained_model.joblib"
 ONLINE_FILE = MODELS / "online_model.pkl"
@@ -124,6 +125,10 @@ def main() -> int:
         matches = combined_history(matches, update_history(max_days=60, budget_s=300))
     except Exception as exc:                     # extra leagues are a bonus, never a reason to fail
         log.warning("ESPN history unavailable: %s", exc)
+    try:
+        matches = attach_xg(matches, pitch_history(budget_s=240))
+    except Exception as exc:
+        log.warning("PitchAPI xG unavailable: %s", exc)
     frame, _ = build_training_frame(matches)
     frame = frame[(frame["n_hist_home"] >= 3) & (frame["n_hist_away"] >= 3)].reset_index(drop=True)
     if len(frame) < 2000:

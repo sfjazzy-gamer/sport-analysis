@@ -702,11 +702,16 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       var c = '<article class="card lv"><div class="meta">' + esc(m.league || "") + ' · <span class="min' + (ft ? " ft" : "") + '">' + (ft ? "FT" : esc(m.detail || m.minute)) + "</span></div>" +
         '<div class="sc"><div class="t">' + esc(m.home) + rc(m.reds.home) + '</div><div class="n">' + m.hg + " – " + m.ag + '</div><div class="t r">' + rc(m.reds.away) + esc(m.away) + "</div></div>" +
         (ev ? '<div class="ev">' + ev + "</div>" : "");
+      var ls = m.live_stats;
+      if (ls) {
+        var row = function (lab, k, d) { var v = ls[k]; return v ? '<div class="leg" style="grid-template-columns:1fr auto 1fr;padding:4px 0"><div class="o" style="font-size:14px">' + (d ? v[0].toFixed(2) : Math.round(v[0]) + (k === "poss" ? "%" : "")) + '</div><div class="meta">' + lab + '</div><div class="o" style="font-size:14px;text-align:right">' + (d ? v[1].toFixed(2) : Math.round(v[1]) + (k === "poss" ? "%" : "")) + "</div></div>" : ""; };
+        c += '<div class="sec"><div class="sec-t">Live statistics</div>' + row("xG (chance quality)", "xg", true) + row("Shots", "shots") + row("On target", "sot") + row("Big chances", "big") + row("Possession", "poss") + row("Corners", "corners") + "</div>";
+      }
       if (m.live && !ft) {
         c += '<div class="sec"><div class="sec-t">AI live prediction (final result)</div>' + bars(m.live, m.pre) +
           '<div class="meta" style="margin-top:6px">Over 1.5 ' + pctL(m.live.o15) + " · Over 2.5 " + pctL(m.live.o25) + " · Over 3.5 " + pctL(m.live.o35) + " · GG " + pctL(m.live.btts) + "</div>" +
           (m.next_goal ? '<div class="meta">Next goal: ' + esc(m.home) + " " + pct(m.next_goal.home) + " · " + esc(m.away) + " " + pct(m.next_goal.away) + " · no more goals " + pct(m.next_goal.none) + "</div>" : "") +
-          '<div class="meta">Expected goals still to come: ' + m.live.xg_left[0] + " – " + m.live.xg_left[1] + " (from the " + esc(m.pre_source) + " pre-match view, time left and red cards)</div></div>";
+          '<div class="meta">Expected goals still to come: ' + m.live.xg_left[0] + " – " + m.live.xg_left[1] + " (from the " + esc(m.pre_source) + " pre-match view" + (m.live_stats && m.live_stats.xg ? ", the live xG so far" : "") + ", time left and red cards)</div></div>";
       } else if (!m.live && !ft) c += '<div class="meta">No AI numbers for this match.</div>';
       (m.selections || []).forEach(function (sx) {
         var st = sx.winning_now === true ? '<b class="gd">winning now ✓</b>' : sx.winning_now === false ? '<b class="bd2">losing now ✗</b>' : "";

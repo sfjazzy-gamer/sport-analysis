@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from sa_espn import combined_history, frame_for_model, lineups_for, update_history
+from sa_pitch import attach_xg, update_history as pitch_history
 from sa_core import (DATA, DEPLOY, FEATURES, MODELS, ROOT, UTC, WAT, OnlineLearner, build_state, clean_num, devig,
                      download_football_data, fetch_clubelo, http_get, is_special_side, log, match_fixture_to_teams,
                      name_sim, norm_team, now_utc, read_json, team_key, to_online, write_json, _session)
@@ -1095,6 +1096,7 @@ def write_chat_files():
         cfg = ("<?php\n// Written automatically by the GitHub workflow. Do not share.\nreturn [\n"
                f"  'api_key' => {q(ANTHROPIC_API_KEY)},\n  'gemini_key' => {q(GEMINI_API_KEY)},\n"
                f"  'gemini_models' => {q(','.join(GEMINI_MODELS))},\n  'search_key' => {q(SEARCH_API_KEY)},\n"
+        f"  'pitch_key' => {q(os.getenv('PITCHAPI_KEY', ''))},\n"
                f"  'password' => {q(pw)},\n  'model' => {q(os.getenv('CHAT_MODEL', ANTHROPIC_MODEL))},\n];\n")
         (DEPLOY / "chat-config.php").write_text(cfg, encoding="utf-8")
 
@@ -1124,6 +1126,10 @@ def main() -> int:
         except Exception as exc:
             log.warning("ESPN history unavailable: %s", exc)
             espn, settle = pd.DataFrame(), fd
+        try:
+            fd = attach_xg(fd, pitch_history(budget_s=150))
+        except Exception as exc:
+            log.warning("PitchAPI xG unavailable: %s", exc)
         fb = build_state(fd)
     except Exception as exc:
         log.warning("Team statistics unavailable this run: %s", exc)

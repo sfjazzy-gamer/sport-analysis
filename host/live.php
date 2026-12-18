@@ -147,6 +147,34 @@ function espn_day(string $day): array
     return $out;
 }
 
+$cfg = is_file(__DIR__ . '/chat-config.php') ? (require __DIR__ . '/chat-config.php') : [];
+$pkey = $cfg['pitch_key'] ?? '';
+
+function pitch_get(string $path, string $key): ?array
+{
+    if ($key === '') { return null; }
+    $ch = curl_init('https://api.pitchapi.dev/v1' . $path);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_CONNECTTIMEOUT => 6,
+        CURLOPT_HTTPHEADER => ['X-API-KEY: ' . $key, 'Accept: application/json']]);
+    $body = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    if ($code !== 200 || !$body) { return null; }
+    $j = json_decode($body, true);
+    return $j['data'] ?? null;
+}
+
+/** Find live statistics anywhere in the snapshot: items shaped {key, home, away}. */
+function pitch_stats($node, array &$out): void
+{
+    if (!is_array($node)) { return; }
+    if (isset($node['key'], $node['home'], $node['away']) && !isset($out[$node['key']])) {
+        $n = fn($v) => is_numeric($v) ? (float) $v : (float) preg_replace('/[^0-9.].*$/', '', (string) $v);
+        $out[$node['key']] = [$n($node['home']), $n($node['away'])];
+    }
+    foreach ($node as $v) { pitch_stats($v, $out); }
+}
+
 $base = jload('live_base.json')['fixtures'] ?? [];
 $now = time();
 $days = [gmdate('Ymd', $now)];
@@ -158,6 +186,19 @@ foreach ($days as $d) {
     if (isset($r['error'])) { $err = $r['error']; continue; }
     $espn = array_merge($espn, $r);
 }
+
+// PitchAPI: today's matches (to find live ones and their statistics)
+$pitchList = [];
+if ($pkey !== '') {
+    foreach ($days as $d) {
+        $pl = pitch_get('/date/' . substr($d, 0, 4) . '-' . substr($d, 4, 2) . '-' . substr($d, 6, 2) . '?status=all', $pkey);
+        foreach ($pl['matches'] ?? [] as $m) {
+            $pitchList[] = ['id' => $m['id'], 'home' => $m['home_team']['name'] ?? '', 'away' => $m['away_team']['name'] ?? '',
+                            'time' => strtotime($m['time_utc'] ?? '') ?: 0, 'status' => $m['status'] ?? ''];
+        }
+    }
+}
+$pitchCalls = 0;
 
 // the AI's selections on the current tickets / best picks, so their live state can be shown
 $tix = jload('tickets.json');
@@ -188,6 +229,30 @@ foreach ($base as $fx) {
     }
     if (!$best || $bs < 0.72) { continue; }
     $e = $best;
+    // live statistics from PitchAPI (xG, shots, possession...) for matches in play
+    $lstats = null;
+    if ($pitchList && $e['state'] === 'in' && $pitchCalls < 20) {
+        $pm = null;
+        $ps = 0;
+        foreach ($pitchList as $pmx) {
+            if ($pmx['time'] && abs($pmx['time'] - $fx['kickoff']) > 3 * 3600) { continue; }
+            $sc = min(lsim($fx['home'], $pmx['home']), lsim($fx['away'], $pmx['away']));
+            if ($sc > $ps) { $ps = $sc; $pm = $pmx; }
+        }
+        if ($pm && $ps >= 0.72) {
+            $snap = pitch_get('/matches/' . rawurlencode($pm['id']) . '/live', $pkey);
+            $pitchCalls++;
+            if ($snap) {
+                $raw = [];
+                pitch_stats($snap['stats'] ?? [], $raw);
+                $pick = function (array $keys) use ($raw) { foreach ($keys as $k) { if (isset($raw[$k])) { return $raw[$k]; } } return null; };
+                $lstats = array_filter(['xg' => $pick(['expected_goals']), 'shots' => $pick(['total_shots']),
+                    'sot' => $pick(['ShotsOnTarget', 'shots_on_target']), 'poss' => $pick(['BallPossesion', 'ball_possession']),
+                    'big' => $pick(['big_chance']), 'corners' => $pick(['corners'])], fn($v) => $v !== null);
+                if (!$lstats) { $lstats = null; }
+            }
+        }
+    }
     $rates = base_rates($fx);
     $min = $e['state'] === 'post' ? 90 : min(95, max(0, $e['clock'] / 60));
     if (stripos($e['detail'], 'HT') !== false) { $min = 45; }
@@ -196,6 +261,12 @@ foreach ($base as $fx) {
     $next = null;
     if ($rates) {
         [$lh, $la] = $rates;
+        // what has happened so far updates each team's scoring rate: pre-match view counts as 60 minutes of evidence,
+        // the live xG as the minutes played (rate per 90 = (pre*60 + 90*xg_so_far) / (60 + minutes))
+        if ($lstats && isset($lstats['xg']) && $min >= 10) {
+            $lh = ($lh * 60 + 90 * $lstats['xg'][0]) / (60 + $min);
+            $la = ($la * 60 + 90 * $lstats['xg'][1]) / (60 + $min);
+        }
         $lh *= (0.67 ** $e['reds']['home']) * (1.25 ** $e['reds']['away']);
         $la *= (0.67 ** $e['reds']['away']) * (1.25 ** $e['reds']['home']);
         $m = final_matrix($e['hg'], $e['ag'], $lh * $left, $la * $left);
@@ -227,11 +298,11 @@ foreach ($base as $fx) {
     $matches[] = ['id' => $fx['id'], 'home' => $fx['home'], 'away' => $fx['away'], 'league' => $fx['league'], 'kickoff_wat' => $fx['kickoff_wat'],
                   'hg' => $e['hg'], 'ag' => $e['ag'], 'state' => $e['state'], 'minute' => $e['display'] ?: (round($min) . "'"),
                   'detail' => $e['detail'], 'reds' => $e['reds'], 'events' => $e['events'], 'pre' => $fx['model'] ?: $fx['market'],
-                  'pre_source' => $fx['model'] ? 'AI' : 'bookmakers', 'live' => $live, 'next_goal' => $next, 'selections' => $sel];
+                  'pre_source' => $fx['model'] ? 'AI' : 'bookmakers', 'live' => $live, 'live_stats' => $lstats, 'next_goal' => $next, 'selections' => $sel];
 }
 usort($matches, fn($x, $y) => [($x['state'] === 'post') ? 1 : 0, empty($x['selections']) ? 1 : 0, $x['kickoff_wat']]
                               <=> [($y['state'] === 'post') ? 1 : 0, empty($y['selections']) ? 1 : 0, $y['kickoff_wat']]);
-$res = json_encode(['updated' => gmdate('c'), 'updated_wat' => gmdate('H:i', $now + 3600), 'count' => count($matches),
+$res = json_encode(['updated' => gmdate('c'), 'live_stats_source' => $pkey !== '' ? 'PitchAPI' : null, 'updated_wat' => gmdate('H:i', $now + 3600), 'count' => count($matches),
                     'tracked_today' => count($base), 'espn_error' => $err, 'matches' => $matches]);
 @file_put_contents($cacheFile, $res);
 echo $res;
