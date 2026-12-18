@@ -502,6 +502,46 @@ def build_state(df: pd.DataFrame) -> FeatureBuilder:
     return fb
 
 
+LEARNED_FILE = DATA / "learned_aliases.json"
+
+
+def load_learned() -> dict:
+    return read_json(LEARNED_FILE, {}) or {}
+
+
+def rescue_match(fb, home: str, away: str, team_comp: dict, learned: dict, active_after=None, country=None) -> dict | None:
+    """Second chance for a fixture whose names did not match cleanly (e.g. 'Wolves' vs 'Wolverhampton Wanderers').
+    One team must match strongly and without doubt; the other is then searched ONLY among the clubs that play in the
+    SAME competition as that team, where a short or different spelling is no longer ambiguous. Accepted pairs are
+    remembered (data/learned_aliases.json) so next time they match directly."""
+    if is_special_side(home) or is_special_side(away):
+        return None
+    nh, na = norm_team(home), norm_team(away)
+    only = _pool_for(country, fb.pool_teams.keys())
+    for pool, teams in fb.pool_teams.items():
+        if only and pool != only:
+            continue
+        live = [t for t in teams if not (active_after is not None and fb.last_seen.get((pool, t)) is not None
+                                         and fb.last_seen[(pool, t)] < active_after)]
+        for side, anchor_name, other_name in (("home", nh, na), ("away", na, nh)):
+            scored = sorted(((name_sim(anchor_name, norm_team(t)), t) for t in live), reverse=True)
+            if not scored or scored[0][0] < 0.9 or (len(scored) > 1 and scored[1][0] >= scored[0][0] - 0.03):
+                continue
+            anchor = scored[0][1]
+            comp = team_comp.get((pool, anchor))
+            if not comp:
+                continue
+            mates = [t for t in live if t != anchor and team_comp.get((pool, t)) == comp]
+            cand = sorted(((name_sim(other_name, norm_team(t)), t) for t in mates), reverse=True)
+            if not cand or cand[0][0] < 0.65 or (len(cand) > 1 and cand[1][0] >= cand[0][0] - 0.12):
+                continue
+            other = cand[0][1]
+            h_, a_ = (anchor, other) if side == "home" else (other, anchor)
+            learned[f"{pool}|{other_name}"] = other
+            return {"score": round(min(scored[0][0], cand[0][0]), 3), "country": pool, "home": h_, "away": a_, "rescued": True}
+    return None
+
+
 COUNTRY_ALIASES = {"united states": "USA", "usa": "USA", "korea republic": "South Korea", "republic of korea": "South Korea",
                    "czechia": "Czech Republic", "turkiye": "Turkey", "uae": "United Arab Emirates", "holland": "Netherlands"}
 
@@ -529,10 +569,24 @@ def match_fixture_to_teams(fb: FeatureBuilder, home: str, away: str, active_afte
         return None
     nh, na = norm_team(home), norm_team(away)
     only = _pool_for(country, fb.pool_teams.keys())
+    learned = load_learned() if not hasattr(match_fixture_to_teams, "_learned") else match_fixture_to_teams._learned
     best = None
     for pool, teams in fb.pool_teams.items():
         if only and pool != only:
             continue
+        # names learned earlier (see rescue_match) match directly
+        lh, la = learned.get(f"{pool}|{nh}"), learned.get(f"{pool}|{na}")
+        if lh or la:
+            th = lh if lh in teams else None
+            ta = la if la in teams else None
+            if not th:
+                th = max(teams, key=lambda t: name_sim(nh, norm_team(t)), default=None)
+                th = th if th and name_sim(nh, norm_team(th)) >= 0.9 else None
+            if not ta:
+                ta = max(teams, key=lambda t: name_sim(na, norm_team(t)), default=None)
+                ta = ta if ta and name_sim(na, norm_team(ta)) >= 0.9 else None
+            if th and ta and th != ta:
+                return {"score": 0.95, "country": pool, "home": th, "away": ta, "learned": True}
         cands_h, cands_a = [], []
         for t in teams:
             if active_after is not None and fb.last_seen.get((pool, t)) is not None and fb.last_seen[(pool, t)] < active_after:

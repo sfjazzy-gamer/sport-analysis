@@ -35,6 +35,7 @@ import pandas as pd
 
 from sa_espn import combined_history, frame_for_model, lineups_for, update_history
 from sa_pitch import attach_xg, update_history as pitch_history
+from sa_core import LEARNED_FILE, load_learned, rescue_match
 from sa_core import (DATA, DEPLOY, FEATURES, MODELS, ROOT, UTC, WAT, OnlineLearner, build_state, clean_num, devig,
                      download_football_data, fetch_clubelo, http_get, is_special_side, log, match_fixture_to_teams,
                      name_sim, norm_team, now_utc, read_json, team_key, to_online, write_json, _session)
@@ -1150,6 +1151,14 @@ def main() -> int:
         log.warning("Line-up check failed: %s", exc)
         lineups = {}
 
+    # which competition each club played in most recently (used to rescue near-miss names)
+    team_comp, learned, n_rescued, unmatched = {}, load_learned(), 0, []
+    if fb is not None and not fd.empty:
+        for c_, h_, a_, code_ in zip(fd["country"], fd["home"], fd["away"], fd["code"]):
+            team_comp[(c_, h_)] = code_
+            team_comp[(c_, a_)] = code_
+    match_fixture_to_teams._learned = learned
+
     fixtures = []
     for c in clusters:
         books, market = {}, np.zeros(3)
@@ -1200,6 +1209,12 @@ def main() -> int:
         # statistics + model
         special = is_special_side(f"{fx['league']} {fx['country']}")   # women / youth / reserve competitions
         match = match_fixture_to_teams(fb, fx["home"], fx["away"], active_after, fx.get("country")) if fb and not special else None
+        if not match and fb and not special:
+            match = rescue_match(fb, fx["home"], fx["away"], team_comp, learned, active_after, fx.get("country"))
+            if match:
+                n_rescued += 1
+        if not match and fb and not special and len(unmatched) < 300:
+            unmatched.append(f"{fx['home']} vs {fx['away']} ({fx.get('country')} · {fx['league']})")
         if match:
             hk, ak = team_key(match["country"], match["home"]), team_key(match["country"], match["away"])
             x = fb.features(hk, ak)
@@ -1267,6 +1282,13 @@ def main() -> int:
         if c["id"] in lineups and "lineup" not in fx:
             fx["lineup"] = lineups[c["id"]]
         fixtures.append(fx)
+
+    write_json(LEARNED_FILE, learned)
+    write_json(DATA / "unmatched_fixtures.json", {"updated": now.isoformat(timespec="minutes"), "rescued_now": n_rescued,
+                                                  "learned_names": len(learned), "unmatched": unmatched})
+    write_json(DEPLOY / "name_check.json", {"rescued_now": n_rescued, "learned_names": len(learned), "unmatched_count": len(unmatched),
+                                           "unmatched": unmatched[:60]})
+    log.info("Team names: %d rescued by competition, %d learned names, %d fixtures without stats", n_rescued, len(learned), len(unmatched))
 
     # learning from finished matches
     learned = resolve_and_learn(history, online, settle, now, stats)

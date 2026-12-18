@@ -290,10 +290,11 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
   function load() {
     Promise.all([get("odds.json"), get("analysis.json").catch(function () { return {}; }), get("model_stats.json").catch(function () { return {}; }),
                  get("tickets.json").catch(function () { return {}; }), get("track_record.json").catch(function () { return {}; }),
-                 get("ticket_results.json").catch(function () { return {}; })])
+                 get("ticket_results.json").catch(function () { return {}; }),
+                 get("name_check.json").catch(function () { return {}; })])
       .then(function (r) {
         D.meta = r[0].meta || {}; D.insights = (r[1] && r[1].insights) || {}; D.stats = r[2] || {};
-        D.tix = r[3] || {}; D.track = r[4] || {}; D.res = r[5] || {};
+        D.tix = r[3] || {}; D.track = r[4] || {}; D.res = r[5] || {}; D.names = r[6] || {};
         picksView(); ticketsView(); trackView();
         var now = Date.now() / 1000;
         D.fixtures = (r[0].fixtures || []).filter(function (f) { return f.kickoff > now; });
@@ -658,6 +659,12 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
         '</td><td class="' + ((r.roi || 0) >= 0 ? "gd" : "bd2") + '">' + (r.roi == null ? "–" : pct(r.roi, 1)) + "</td><td>" + (r.beat_close == null ? "–" : pct(r.beat_close)) + "</td><td>" + (r.blocked ? '<span class="vd remove">off</span>' : "") + "</td></tr>"; }).join("") + "</table></div></div>";
     var bl = pf.best_leagues || [];
     if (bl.length) h += '<div class="card"><b>Leagues where the AI does best</b>' + bl.slice(0, 5).map(function (r) { return '<div class="leg"><div>' + esc(r.league) + '</div><div class="meta">' + r.n + " settled · " + pct(r.hit_rate) + ' won</div><div class="o">' + (r.roi > 0 ? "+" : "") + pct(r.roi, 0) + "</div></div>"; }).join("") + "</div>";
+    var nc = D.names || {};
+    if (nc.unmatched_count != null) {
+      h += '<h2 class="day">Team name check</h2><div class="card"><div class="sum">' + (nc.rescued_now || 0) + " matches were matched this hour using the competition (short or different spellings), " +
+        (nc.learned_names || 0) + " spellings learned so far. " + nc.unmatched_count + " matches have no team statistics – mostly small leagues no free source covers." +
+        (nc.unmatched && nc.unmatched.length ? ' If a big club appears below, tell Claude so the name can be added.</div><details><summary class="meta">Show matches without statistics</summary><div class="meta">' + nc.unmatched.map(esc).join("<br>") + "</div></details>" : "</div>") + "</div>";
+    }
     h += '<h2 class="day">Tickets track record</h2>';
     var ts = tr.tickets_summary || [];
     if (!ts.length) h += '<div class="empty">The first daily ticket slate is logged now and settled as results come in.</div>';
