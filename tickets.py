@@ -19,8 +19,8 @@ from sa_core import DATA, DEPLOY, WAT, log, read_json, write_json
 TICKETS_LOG = DATA / "tickets_log.json"
 PICKS_LOG = DATA / "picks_log.json"          # every selection the AI recommended, with its price then and at kickoff
 PERF_FILE = DATA / "market_perf.json"
-RESULTS_FILE = DATA / "ticket_results.json"  # every 2-odds / 10-odds ticket shown, kept until 48 h after its last game
-KEEP_AFTER_S = 48 * 3600
+RESULTS_FILE = DATA / "ticket_results.json"  # every 2-odds / 10-odds ticket shown, kept until 24 h after its last game
+KEEP_AFTER_S = 24 * 3600
 BRIEFING_FILE = DATA / "briefing_cache.json"
 
 MARKETS = {
@@ -274,7 +274,7 @@ def update_track_record(tickets_now: dict, history: dict, now: datetime) -> dict
 
 
 # ---------------------------------------------------------------------------
-# Results of every ticket the page has shown (kept 48 hours after its last game)
+# Results of every ticket the page has shown (kept 24 hours after its last game)
 # ---------------------------------------------------------------------------
 def update_ticket_results(tickets_now: dict, history: dict, now: datetime) -> dict:
     ts = now.timestamp()
@@ -290,6 +290,7 @@ def update_ticket_results(tickets_now: dict, history: dict, now: datetime) -> di
                     continue
                 items[sig] = {"book": book, "target": target, "rank": rank, "first_shown": stamp, "first_ts": ts,
                               "last_shown": stamp, "total_odds": t["total_odds"], "win_prob": t["win_prob"],
+                              "ev": t.get("ev"), "first_kickoff_wat": t.get("first_kickoff_wat"),
                               "legs": [{k: l.get(k) for k in ("fixture_id", "match", "league", "kickoff", "kickoff_wat",
                                                               "market", "label", "odds", "prob")} for l in t["legs"]]}
     for it in items.values():
@@ -317,7 +318,7 @@ def update_ticket_results(tickets_now: dict, history: dict, now: datetime) -> di
             it["status"] = "pending"
         if it["status"] == "won":
             it["paid_odds"] = round(math.prod(l["odds"] for l in it["legs"] if l["state"] == "won"), 2)
-    # clear a ticket 48 hours after its last game kicked off
+    # clear a ticket 24 hours after its last game kicked off
     store["items"] = {k: v for k, v in items.items()
                       if max((l.get("kickoff") or v["first_ts"]) for l in v["legs"]) + KEEP_AFTER_S > ts}
     write_json(RESULTS_FILE, store)
