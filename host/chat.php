@@ -189,19 +189,24 @@ if (empty($cfg['api_key']) && !empty($cfg['gemini_key'])) {
     }
     $sys = $system . "\n\nWEB RESEARCH (news search results for this question):\n" . ($research ?: "No search results available – say so if news matters.");
     $contents = array_map(fn($m) => ['role' => $m['role'] === 'assistant' ? 'model' : 'user', 'parts' => [['text' => $m['content']]]], $messages);
-    foreach (explode(',', (string) ($cfg['gemini_models'] ?? 'gemini-3.5-flash')) as $model) {
-        $model = trim($model);
+    $models = array_filter(array_map('trim', explode(',', (string) ($cfg['gemini_models'] ?? 'gemini-3.5-flash'))));
+    foreach (['gemini-flash-latest', 'gemini-flash-lite-latest'] as $extra) {   // lighter backups when the main one is busy
+        if (!in_array($extra, $models, true)) { $models[] = $extra; }
+    }
+    foreach ($models as $i => $model) {
+        if ($i > 0) { usleep(700000); }
         [$c, $j, $err] = http_json('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent?key=' . rawurlencode($cfg['gemini_key']), [],
             ['systemInstruction' => ['parts' => [['text' => $sys]]], 'contents' => $contents,
              'generationConfig' => ['maxOutputTokens' => 2500, 'temperature' => 0.4]]);
-        if (in_array($c, [404, 429, 403], true)) { $lastErr = $j['error']['message'] ?? "HTTP $c"; continue; }
+        // busy / not available / not in the free tier -> try the next model
+        if (in_array($c, [0, 403, 404, 429, 500, 502, 503, 504], true)) { $lastErr = $j['error']['message'] ?? "HTTP $c"; continue; }
         if ($c !== 200) { out(['error' => 'AI service error: ' . ($j['error']['message'] ?? ("HTTP $c " . $err))], 502); }
         $text = '';
         foreach ($j['candidates'][0]['content']['parts'] ?? [] as $p) { $text .= $p['text'] ?? ''; }
         remember($memFile, $memory, end($messages)['content'], $text);
         out(['reply' => trim($text) ?: 'No answer was returned, please try again.', 'sources' => array_slice($sources, 0, 6)]);
     }
-    out(['error' => 'The free AI is busy or unavailable right now (' . ($lastErr ?? '') . '). Please try again in a minute.'], 502);
+    out(['error' => 'Google\'s free AI is very busy right now, even the backup models. Please try again in a few minutes.'], 502);
 }
 
 $body = [

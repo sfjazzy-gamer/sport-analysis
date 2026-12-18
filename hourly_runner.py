@@ -53,7 +53,7 @@ API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "").strip()
 SEARCH_API_KEY = os.getenv("SEARCH_API_KEY", "").strip()                 # Tavily (https://tavily.com)
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()           # free key from aistudio.google.com
-GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-3.5-flash,gemini-flash-latest,gemini-3-flash").split(",") if m.strip()]
+GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-3.5-flash,gemini-flash-latest,gemini-3-flash,gemini-flash-lite-latest").split(",") if m.strip()]
 AI_ON = bool(ANTHROPIC_API_KEY or GEMINI_API_KEY)
 BETKING_LEAGUES = [int(x) for x in os.getenv(
     "BETKING_LEAGUES", "20000841,20000863,20000909,20000939,20001007,20001025,20001108,20001104,20001179,20003775"
@@ -820,7 +820,10 @@ def gemini_json(prompt: str, max_tokens: int = 1500) -> dict | None:
             except Exception as exc:
                 log.warning("Gemini call failed: %s", exc)
                 continue
-            if r.status_code in (404, 429, 403):     # model not found / not in the free tier - try the next one
+            if r.status_code in (500, 502, 503, 504) and attempt == 0:   # busy - wait a moment and retry once
+                time.sleep(5)
+                continue
+            if r.status_code in (404, 429, 403, 500, 502, 503, 504):   # not usable / still busy - try the next model
                 log.info("Gemini %s not usable (HTTP %s), trying next model", model, r.status_code)
                 break
             if r.status_code != 200:
