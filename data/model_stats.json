@@ -91,43 +91,43 @@
  },
  "live": {
   "last_50": {
-   "n": 43,
-   "accuracy": 0.5116,
-   "market_accuracy": 0.5581,
-   "brier_blend": 0.5565,
-   "brier_xgb": 0.5566,
-   "brier_online": 0.5917,
-   "brier_market": 0.5614,
-   "brier_o25": 0.2332,
-   "brier_btts": 0.2476
+   "n": 48,
+   "accuracy": 0.5208,
+   "market_accuracy": 0.5625,
+   "brier_blend": 0.5584,
+   "brier_xgb": 0.5584,
+   "brier_online": 0.6249,
+   "brier_market": 0.5618,
+   "brier_o25": 0.2297,
+   "brier_btts": 0.2501
   },
   "last_200": {
-   "n": 43,
-   "accuracy": 0.5116,
-   "market_accuracy": 0.5581,
-   "brier_blend": 0.5565,
-   "brier_xgb": 0.5566,
-   "brier_online": 0.5917,
-   "brier_market": 0.5614,
-   "brier_o25": 0.2332,
-   "brier_btts": 0.2476
+   "n": 48,
+   "accuracy": 0.5208,
+   "market_accuracy": 0.5625,
+   "brier_blend": 0.5584,
+   "brier_xgb": 0.5584,
+   "brier_online": 0.6249,
+   "brier_market": 0.5618,
+   "brier_o25": 0.2297,
+   "brier_btts": 0.2501
   },
   "all_time": {
-   "n": 43,
-   "accuracy": 0.5116,
-   "market_accuracy": 0.5581,
-   "brier_blend": 0.5565,
-   "brier_xgb": 0.5566,
-   "brier_online": 0.5917,
-   "brier_market": 0.5614,
-   "brier_o25": 0.2332,
-   "brier_btts": 0.2476
+   "n": 48,
+   "accuracy": 0.5208,
+   "market_accuracy": 0.5625,
+   "brier_blend": 0.5584,
+   "brier_xgb": 0.5584,
+   "brier_online": 0.6249,
+   "brier_market": 0.5618,
+   "brier_o25": 0.2297,
+   "brier_btts": 0.2501
   },
-  "online_examples_total": 8043,
-  "online_examples_live": 43,
+  "online_examples_total": 8048,
+  "online_examples_live": 48,
   "drift_events": [],
   "drift_count": 0,
-  "learned_last_run": 2,
+  "learned_last_run": 5,
   "daily": [
    {
     "date": "2026-12-18",
@@ -136,8 +136,8 @@
    },
    {
     "date": "2026-12-19",
-    "n": 9,
-    "accuracy": 0.667
+    "n": 14,
+    "accuracy": 0.643
    }
   ],
   "records": [
@@ -656,10 +656,70 @@
     "hit_market": 0,
     "brier_o25": 0.28673514809956974,
     "brier_btts": 0.1922149144393696
+   },
+   {
+    "t": 1797660000,
+    "y": 0,
+    "brier_blend": 0.3335599241290585,
+    "brier_xgb": 0.3335599241290586,
+    "brier_online": 0.8420472951039695,
+    "brier_market": 0.29536385826494305,
+    "hit_blend": 1,
+    "hit_market": 1,
+    "brier_o25": 0.24179790508196347,
+    "brier_btts": 0.21633773023151692
+   },
+   {
+    "t": 1797660000,
+    "y": 0,
+    "brier_blend": 0.4966705897621867,
+    "brier_xgb": 0.4966705897621867,
+    "brier_online": 0.8038909851579582,
+    "brier_market": 0.4988724009133317,
+    "hit_blend": 1,
+    "hit_market": 1,
+    "brier_o25": 0.22289404756224088,
+    "brier_btts": 0.1820890763906554
+   },
+   {
+    "t": 1797660000,
+    "y": 2,
+    "brier_blend": 0.5935511323297676,
+    "brier_xgb": 0.5935511323297676,
+    "brier_online": 0.7675214668831756,
+    "brier_market": 0.5564537513260136,
+    "hit_blend": 1,
+    "hit_market": 1,
+    "brier_o25": 0.18015265529985985,
+    "brier_btts": 0.39828553472276573
+   },
+   {
+    "t": 1797663600,
+    "y": 0,
+    "brier_blend": 0.7584817281279718,
+    "brier_xgb": 0.7584817281279718,
+    "brier_online": 1.139450494964271,
+    "brier_market": 0.8006968950197583,
+    "hit_blend": 0,
+    "hit_market": 0,
+    "brier_o25": 0.14033649886444496,
+    "brier_btts": 0.21947287699774023
+   },
+   {
+    "t": 1797663600,
+    "y": 0,
+    "brier_blend": 0.6896446331122177,
+    "brier_xgb": 0.6896446331122177,
+    "brier_online": 0.9984996289906216,
+    "brier_market": 0.673070195093884,
+    "hit_blend": 0,
+    "hit_market": 0,
+    "brier_o25": 0.2167016600782539,
+    "brier_btts": 0.3449235807788809
    }
   ],
-  "last_learned_at": "2026-12-19 09:27 WAT"
+  "last_learned_at": "2026-12-19 10:23 WAT"
  },
  "online_weight": 0.0,
- "updated_wat": "2026-12-19 09:27 WAT"
+ "updated_wat": "2026-12-19 10:23 WAT"
 }
