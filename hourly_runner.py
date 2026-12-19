@@ -542,11 +542,15 @@ def predict(bundle, online, x: dict, w_online: float) -> dict:
     out = {}
     if bundle:
         feats = bundle.get("features") or FEATURES
-        df = pd.DataFrame([[x.get(k, np.nan) for k in feats]], columns=feats, dtype="float64")
-        p = bundle["models"]["1x2"].predict_proba(df)[0]
+        by = bundle.get("features_by_market") or {}
+
+        def frame_for(fl):
+            return pd.DataFrame([[x.get(k, np.nan) for k in fl]], columns=fl, dtype="float64")
+        df = frame_for(feats)
+        p = bundle["models"]["1x2"].predict_proba(frame_for(by.get("1x2", feats)))[0]
         out["xgb"] = {"p1": float(p[0]), "px": float(p[1]), "p2": float(p[2]),
-                      "o25": float(bundle["models"]["o25"].predict_proba(df)[0][1]),
-                      "btts": float(bundle["models"]["btts"].predict_proba(df)[0][1])}
+                      "o25": float(bundle["models"]["o25"].predict_proba(frame_for(by.get("o25", feats)))[0][1]),
+                      "btts": float(bundle["models"]["btts"].predict_proba(frame_for(by.get("btts", feats)))[0][1])}
         g = bundle.get("goals")
         if g:
             lh, la = float(g["home"].predict(df)[0]), float(g["away"].predict(df)[0])
@@ -1349,7 +1353,8 @@ def main() -> int:
             unmatched.append(f"{fx['home']} vs {fx['away']} ({fx.get('country')} · {fx['league']})")
         if match:
             hk, ak = team_key(match["country"], match["home"]), team_key(match["country"], match["away"])
-            x = fb.features(hk, ak, code=team_comp.get((match["country"], match["home"])))
+            x = fb.features(hk, ak, code=team_comp.get((match["country"], match["home"])),
+                            when=pd.Timestamp(datetime.fromtimestamp(fx["kickoff"], WAT).date()))
             x.update({"mkt_p1": mkt["p1"], "mkt_px": mkt["px"], "mkt_p2": mkt["p2"], "mkt_overround": over_sum / n,
                       "mkt_o25": mo25 if mo25 is not None else np.nan})
             preds = predict(bundle, online, x, w_online) if bundle else {}
@@ -1472,7 +1477,8 @@ def main() -> int:
             out["sources"] = [{"title": n["title"], "url": n["url"]} for r in research for n in r["news"]][:8]
         return out
     briefing_fn = briefing_fn if AI_ON else None
-    tickets_out, track = tk.build_all(fixtures, history, stats, now, briefing_fn)
+    tickets_out, track = tk.build_all(fixtures, history, stats, now, briefing_fn,
+                                      (lambda pr: claude_json(pr, max_tokens=1200)) if AI_ON else None)
 
     # ---- deploy files ----
     fixtures.sort(key=lambda f: f["kickoff"])

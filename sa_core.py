@@ -353,6 +353,8 @@ FEATURES = [
 FEATURES_V2 = FEATURES + ["h_xg10", "h_xga10", "a_xg10", "a_xga10", "h_xg_home5", "a_xg_away5", "xg_sum", "mkt_o25"]
 # v3: how each competition behaves (home advantage, draws, goals) - leagues differ a lot
 FEATURES_V3 = FEATURES_V2 + ["lg_hw", "lg_dr", "lg_goals"]
+# v4: fixture congestion - rest days and games played in the last 14 days (tired teams concede more)
+FEATURES_V4 = FEATURES_V3 + ["h_rest", "a_rest", "h_n14", "a_n14", "rest_diff"]
 
 
 def xg_estimate(shots, sot) -> float:
@@ -389,6 +391,7 @@ class FeatureBuilder:
         self.last_seen: dict = {}
         self.pool_teams: dict = defaultdict(set)                    # country -> team names
         self.league: dict = defaultdict(lambda: deque(maxlen=400))  # competition -> recent (result, goals)
+        self.dates: dict = defaultdict(lambda: deque(maxlen=8))     # team -> recent match dates (fixture congestion)
 
     @staticmethod
     def _avg(seq, idx):
@@ -423,9 +426,24 @@ class FeatureBuilder:
         return {"lg_hw": sum(1 for r, _ in lg if r == 0) / n, "lg_dr": sum(1 for r, _ in lg if r == 1) / n,
                 "lg_goals": sum(g for _, g in lg) / n}
 
-    def features(self, hkey, akey, odds=(np.nan, np.nan, np.nan), o25_odds=(np.nan, np.nan), code=None) -> dict:
+    def congestion(self, key, when) -> tuple[float, float]:
+        """Days since the team's last match (capped at 21) and matches played in the 14 days before this one."""
+        ds = self.dates.get(key)
+        if when is None or not ds:
+            return np.nan, np.nan
+        w = pd.Timestamp(when).normalize()
+        past = [d for d in ds if d < w]
+        if not past:
+            return np.nan, np.nan
+        return float(min(21, (w - past[-1]).days)), float(sum(1 for d in past if (w - d).days <= 14))
+
+    def features(self, hkey, akey, odds=(np.nan, np.nan, np.nan), o25_odds=(np.nan, np.nan), code=None, when=None) -> dict:
         f = {"elo_home": self.elo[hkey], "elo_away": self.elo[akey]}
         f.update(self.league_block(code))
+        hr, hn = self.congestion(hkey, when)
+        ar, an = self.congestion(akey, when)
+        f.update({"h_rest": hr, "a_rest": ar, "h_n14": hn, "a_n14": an,
+                  "rest_diff": hr - ar if not (math.isnan(hr) or math.isnan(ar)) else np.nan})
         f["elo_diff"] = f["elo_home"] + ELO_HOME_ADV - f["elo_away"]
         f.update(self.team_block(hkey, "h", "home"))
         f.update(self.team_block(akey, "a", "away"))
@@ -477,6 +495,9 @@ class FeatureBuilder:
         if date is not None:
             self.last_seen[hkey] = date
             self.last_seen[akey] = date
+            d0 = pd.Timestamp(date).normalize()
+            self.dates[hkey].append(d0)
+            self.dates[akey].append(d0)
         self.pool_teams[hkey[0]].add(hkey[1])
         self.pool_teams[akey[0]].add(akey[1])
 
@@ -505,7 +526,7 @@ def build_training_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, FeatureBuilder
     for r in df.itertuples(index=False):
         hk, ak = team_key(r.country, r.home), team_key(r.country, r.away)
         f = fb.features(hk, ak, (r.odds_h, r.odds_d, r.odds_a), (getattr(r, "odds_o25", np.nan), getattr(r, "odds_u25", np.nan)),
-                        code=r.code)
+                        code=r.code, when=r.date)
         (c1, cx, c2), _ = devig(getattr(r, "odds_ch", np.nan), getattr(r, "odds_cd", np.nan), getattr(r, "odds_ca", np.nan))
         f.update({"close_p1": c1, "close_px": cx, "close_p2": c2})
         f.update({"date": r.date, "code": r.code, "home": r.home, "away": r.away, "hg": r.hg, "ag": r.ag,

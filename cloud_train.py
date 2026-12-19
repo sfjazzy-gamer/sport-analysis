@@ -28,7 +28,7 @@ from xgboost import XGBClassifier
 from scipy.stats import poisson
 from xgboost import XGBRegressor
 
-from sa_core import (DATA, DEPLOY, FEATURES, FEATURES_V2, FEATURES_V3, MODELS, OnlineLearner, build_training_frame,
+from sa_core import (DATA, DEPLOY, FEATURES, FEATURES_V2, FEATURES_V3, FEATURES_V4, MODELS, OnlineLearner, build_training_frame,
                      clean_num, download_football_data, log, now_utc, read_json, to_online, write_json)
 from sa_espn import combined_history, update_history
 from sa_pitch import attach_xg, update_history as pitch_history
@@ -176,6 +176,7 @@ def main() -> int:
 
     trial("v2", FEATURES_V2)                                  # current version
     trial("v3_leagues", FEATURES_V3)                          # + how each competition behaves
+    trial("v4_congestion", FEATURES_V4)                       # + rest days / games in the last 14 days
     f_best = configs[best_tag()]["features"]
     for hl in (365, 730):                                     # + recent matches count more
         trial(f"decay{hl}", f_best, "base", hl)
@@ -186,10 +187,14 @@ def main() -> int:
     cfg = configs[use]
     feats = cfg["features"]
     log.info("Configuration chosen: %s (features %d, settings %s, half-life %s)", use, len(feats), cfg["params"], cfg["half_life"])
+    # specialists: each market keeps the configuration that scored best FOR THAT MARKET
+    per_market = {mk: min(scores, key=lambda t: scores[t][mk]) for mk in ("1x2", "o25", "btts")}
+    log.info("Specialist configuration per market: %s", per_market)
+    all_feats = list(dict.fromkeys(feats + [f for t in per_market.values() for f in configs[t]["features"]]))
     X = frame[feats].astype("float64")
-    medians = {k: float(v) if not np.isnan(v) else 0.0 for k, v in X.median().items()}
+    medians = {k: float(v) if not np.isnan(v) else 0.0 for k, v in frame[all_feats].astype("float64").median().items()}
     Xtr, Xte = X.iloc[:cut], X.iloc[cut:]
-    cls = preds[use]
+    cls = {mk: preds[per_market[mk]][mk] for mk in ("1x2", "o25", "btts")}
 
     # ---- goals model: expected home / away goals (Poisson + Dixon-Coles) ----
     wtr = decay_weights(frame["date"].iloc[:cut], cfg["half_life"])
@@ -239,21 +244,26 @@ def main() -> int:
         "btts": {"accuracy": clean_num(accuracy_score(yb, (pb >= 0.5).astype(int))), "log_loss": clean_num(log_loss(yb, pb, labels=[0, 1])),
                  "brier": clean_num(brier_bin(yb, pb)), "base_rate": clean_num(yb.mean())},
         "ab_test": {t: {k: round(v, 4) for k, v in sc.items()} for t, sc in scores.items()},
-        "feature_set": use, "config": {"params": cfg["params"], "half_life": cfg["half_life"], "n_features": len(feats)}, "goal_weights": weights, "rho": rho,
+        "feature_set": use, "per_market": per_market, "config": {"params": cfg["params"], "half_life": cfg["half_life"], "n_features": len(feats)}, "goal_weights": weights, "rho": rho,
         "extra_league_rows": int((~fd_rows).sum()),
     }
     log.info("Hold-out final: %s", metrics)
 
     # Final models on all rows
-    final = {}
+    final, feats_by = {}, {}
     wall = decay_weights(frame["date"], cfg["half_life"])
     for name, (col, ncls) in {"1x2": ("y_1x2", 3), "o25": ("y_o25", 2), "btts": ("y_btts", 2)}.items():
-        m = calibrated(ncls, PARAMS[cfg["params"]])
-        final[name] = m.fit(X, frame[col].to_numpy(), sample_weight=wall) if wall is not None else m.fit(X, frame[col].to_numpy())
+        mc = configs[per_market[name]]
+        Xm = frame[mc["features"]].astype("float64")
+        wm = decay_weights(frame["date"], mc["half_life"])
+        m = calibrated(ncls, PARAMS[mc["params"]])
+        final[name] = m.fit(Xm, frame[col].to_numpy(), sample_weight=wm) if wm is not None else m.fit(Xm, frame[col].to_numpy())
+        feats_by[name] = mc["features"]
     goals = {"home": make_goals().fit(X, frame["hg"].clip(upper=MAXG), sample_weight=wall),
              "away": make_goals().fit(X, frame["ag"].clip(upper=MAXG), sample_weight=wall),
              "rho": rho, "weights": weights}
-    joblib.dump({"models": final, "goals": goals, "features": feats, "medians": medians, "config": cfg | {"tag": use},
+    joblib.dump({"models": final, "goals": goals, "features": feats, "features_by_market": feats_by, "medians": medians,
+                 "config": cfg | {"tag": use, "per_market": per_market},
                  "trained_at": now_utc().isoformat(timespec="minutes"), "rows": len(frame),
                  "holdout": metrics}, MODEL_FILE, compress=3)
     log.info("Saved %s", MODEL_FILE)

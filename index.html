@@ -643,6 +643,17 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       '<p class="sum">The AI is learning well when its error score falls and stays below the bookmakers\' error score. You need a few hundred finished matches before the numbers mean much.</p>';
     var days = live.daily || [];
     if (days.length) h += '<div class="card"><b>Daily accuracy</b>' + days.map(function (d) { return '<div class="leg"><div>' + esc(d.date) + '</div><div class="meta">' + d.n + ' matches</div><div class="o">' + pct(d.accuracy) + "</div></div>"; }).join("") + "</div>";
+    var wk = tr.weekly;
+    if (wk) {
+      h += '<h2 class="day">Weekly report · ' + esc(wk.period || "") + '</h2><div class="card">' +
+        (wk.summary ? "<p>" + esc(wk.summary) + "</p>" : "") +
+        '<div class="meta">' + (wk.settled ? wk.settled + " selections settled · " + wk.won + " won (" + pct(wk.hit_rate) + ", AI expected " + pct(wk.expected_hit_rate) + ")" +
+          (wk.profit_per_100 != null ? " · ₦100 on each: " + (wk.profit_per_100 >= 0 ? "+₦" : "−₦") + Math.abs(wk.profit_per_100) + " per bet" : "") +
+          (wk.beat_close != null ? " · odds dropped after " + pct(wk.beat_close) + " of picks" : "") : "No settled selections yet this week.") + "</div>" +
+        ((wk.best_markets || []).length ? '<div class="meta" style="margin-top:4px"><b>Went well:</b> ' + wk.best_markets.map(function (m) { return esc(m.label) + " (" + m.won + "/" + m.n + ")"; }).join(", ") + "</div>" : "") +
+        ((wk.worst_markets || []).length ? '<div class="meta"><b>Went badly:</b> ' + wk.worst_markets.map(function (m) { return esc(m.label) + " (" + m.won + "/" + m.n + ")"; }).join(", ") + "</div>" : "") +
+        ((wk.changes || []).length ? '<div class="meta" style="margin-top:4px"><b>What the AI changed:</b><br>' + wk.changes.map(esc).join("<br>") + "</div>" : "") + "</div>";
+    }
     var pf = tr.performance || {}, all = pf.all || {};
     h += '<h2 class="day">Does the AI beat the market?</h2><div class="stbox">' +
       "<div><b>" + (all.n || 0) + "</b>recommended selections settled</div>" +
