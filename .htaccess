@@ -1,0 +1,12 @@
+# Serve fresh data files (no caching)
+DirectoryIndex index.html
+<FilesMatch "^(chat-memory\.json|chat-config\.php|\.update-state\.json)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+</FilesMatch>
+<IfModule mod_headers.c>
+  <FilesMatch "\.(json|html)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>
