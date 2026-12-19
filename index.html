@@ -695,33 +695,46 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
 
   // ---------- Rollover ----------
   function naira(v) { return "₦" + Math.round(v || 0).toLocaleString("en-NG"); }
+  var RO = { open: null };
   function rollView() {
-    var R = D.roll || {}, run = R.run;
-    if (!run) { $("v-roll").innerHTML = '<div class="empty">The rollover starts with the next hourly update.</div>'; return; }
-    var steps = run.steps || [], cur = steps.filter(function (x) { return x.status === "pending"; })[0];
-    var h = '<div class="card"><div class="meta">Rollover challenge · started ' + esc(run.started) + "</div>" +
-      '<div class="teams" style="margin:4px 0">' + naira(R.start) + " → " + naira(R.target) + "</div>" +
-      '<div class="stbox"><div><b>' + naira(run.bankroll) + "</b>current amount</div><div><b>" + (R.won_days || 0) + "</b>steps won</div>" +
-      "<div><b>" + (R.wins_needed != null ? R.wins_needed : "–") + "</b>more wins needed</div>" +
-      "<div><b>" + (R.p_finish != null ? pct(R.p_finish, 1) : "–") + "</b>honest chance of reaching the target from here</div></div>" +
-      '<p class="sum">For every step the AI searches every SportyBet game and market for the safest ~2.00-odds ticket (1, 2 or 3 very likely games), skipping suspicious prices and weak leagues. All winnings go on the next step, which appears as soon as the previous one is settled, with no day limit, until the target is reached. One lost step ends the run and a new run starts. ' +
-      "Run status: <b>" + (run.status === "running" ? "running" : run.status === "lost" ? "lost" : "target reached") + "</b>.</p></div>";
-    if (cur) {
-      h += '<h2 class="day">Current step · ' + cur.day + "</h2>" + ticketCard({ legs: cur.legs.map(function (l) { return Object.assign({ state: l.state || "pending" }, l); }),
-        total_odds: cur.odds, win_prob: cur.prob, status: "pending", rank: "", first_shown: cur.day_date, first_kickoff_wat: cur.legs.map(function (l) { return l.kickoff_wat; }).sort()[0] }, 0, true)
-        .replace("<b>Ticket </b>", "<b>Stake " + naira(cur.stake) + " → returns " + naira(cur.returns) + "</b>");
-    } else if (run.status === "running") h += '<div class="empty">The next step appears once the previous one is settled (results arrive 2–3 hours after the last game).</div>';
-    var done = steps.filter(function (x) { return x.status !== "pending"; });
-    if (done.length) h += '<h2 class="day">Steps so far</h2>' + done.map(function (x) {
-      return '<div class="leg"><div><div class="m">' + (x.status === "won" ? '<span class="st won">✓</span>' : '<span class="st lost">✗</span>') + " Step " + x.day + " · " + esc(x.day_date) +
-        '</div><div class="meta">' + x.legs.map(function (l) { return esc(l.match) + " – " + esc(l.label) + (l.score ? " (FT " + esc(l.score) + ")" : ""); }).join("<br>") +
-        '</div></div><div class="meta">' + pct(x.prob) + '</div><div class="o">' + odd(x.odds) + "</div></div>";
+    var R = D.roll || {}, chains = R.chains || [];
+    if (!chains.length) { $("v-roll").innerHTML = '<div class="empty">The rollover plan starts with the next hourly update.</div>'; return; }
+    var h = '<div class="card"><div class="meta">10-day rollover plan · started ' + esc(R.plan_start) + "</div>" +
+      '<div class="teams" style="margin:4px 0">₦10,000 as 10 × ' + naira(R.chain_stake) + " → target " + naira(R.target) + "</div>" +
+      '<div class="stbox"><div><b>' + R.started + "/" + R.chains_total + "</b>₦1,000 rollovers used (one a day + replacements)</div><div><b>" + R.running + "</b>still running</div>" +
+      "<div><b>" + naira(R.value_now) + "</b>value of running rollovers (" + naira(R.staked) + " staked)</div><div><b>" + naira(R.best) + "</b>best rollover so far</div></div>" +
+      '<p class="sum">Each rollover starts with ₦1,000. Every step is <b>spread across 3 separate very safe ~2.00-odds tickets</b> (the stake split in three, no game used twice). ' +
+      "Whatever the winning tickets pay rolls into the next step, which appears as soon as the step is settled, until it reaches ₦1,000,000. If a rollover ends (its tickets lose), <b>a fresh ₦1,000 rollover takes its place straight away</b>, until all ten ₦1,000 stakes are used. " +
+      "Honest odds: roughly 1 in 900 for each rollover, about 1% that at least one of the ten reaches the target.</p></div>";
+    h += chains.slice().reverse().map(function (c) {
+      var cur = (c.steps || []).filter(function (x) { return x.status === "pending"; })[0];
+      var open = RO.open === c.n || (RO.open === null && cur && c === chains[chains.length - 1]);
+      var badge = c.status === "running" ? '<span class="pill amber">RUNNING</span>' : c.status === "ended" ? '<span class="pill red">ENDED</span>' : '<span class="pill green">TARGET ✓</span>';
+      var x = '<article class="tk"><div class="hd"><div><b>Rollover ' + c.n + "</b> · started " + esc(c.started) + (c.replacement ? " (replaces " + c.replacement + ")" : "") + " · step " + (c.steps || []).length + "</div><div>" + badge +
+        '<span class="pill">Now ' + naira(c.amount) + "</span></div></div>";
+      if (cur) {
+        x += '<div class="meta">Current step ' + cur.n + ": " + naira(cur.amount_in) + " split into 3 × " + naira(cur.tickets[0].stake) + "</div>";
+        if (open) x += cur.tickets.map(function (t, i) {
+          return '<div class="sec"><div class="sec-t">Ticket ' + (i + 1) + " · odds " + odd(t.odds) + " · AI chance " + pct(t.prob) + " · stake " + naira(t.stake) + " → " + naira(t.stake * t.odds) +
+            (t.status !== "pending" ? " · " + (t.status === "won" ? '<b class="gd">WON</b>' : '<b class="bd2">LOST</b>') : "") + "</div>" +
+            t.legs.map(function (l) {
+              var lm = D.liveById ? D.liveById[l.fixture_id] : null, stt = STATE[l.state || "pending"] || STATE.pending;
+              return '<div class="meta">' + '<span class="st ' + (l.state || "pending") + '">' + stt[0] + "</span> " + esc(l.kickoff_wat.slice(5)) + " · " + esc(l.match) + " – <b>" + esc(l.label) + "</b> @ " + odd(l.odds) +
+                (l.score ? " · FT " + esc(l.score) : lm ? " · LIVE " + lm.hg + "-" + lm.ag : "") + "</div>";
+            }).join("") + "</div>";
+        }).join("");
+        else x += '<button class="drawer-btn" data-ro="' + c.n + '" style="margin-top:6px">Show the 3 tickets ▾</button>';
+      }
+      var done = (c.steps || []).filter(function (x2) { return x2.status === "settled"; });
+      if (done.length) x += '<div class="meta" style="margin-top:6px">' + done.map(function (sp) {
+        var w = sp.tickets.filter(function (t) { return t.status === "won"; }).length;
+        return "Step " + sp.n + " (" + esc(sp.date) + "): " + w + "/3 tickets won · " + naira(sp.amount_in) + " → " + naira(sp.amount_out);
+      }).join("<br>") + "</div>";
+      return x + "</article>";
     }).join("");
-    if ((R.past_runs || []).length) h += '<h2 class="day">Earlier runs</h2><div class="card">' + R.past_runs.map(function (p) {
-      return '<div class="meta">' + esc(p.started) + " · " + (p.status === "completed" ? "target reached ✓" : "ended after " + p.days_won + " winning step" + (p.days_won === 1 ? "" : "s")) + " · reached " + naira(p.bankroll) + "</div>";
-    }).join("") + "</div>";
     $("v-roll").innerHTML = h;
   }
+  $("v-roll").addEventListener("click", function (e) { var b = e.target.closest("[data-ro]"); if (!b) return; RO.open = +b.getAttribute("data-ro"); rollView(); });
 
   // ---------- Live ----------
   D.live = null; var liveTimer = null;

@@ -631,14 +631,16 @@ def _roll_cands(fixtures: list, ts: float, day: str) -> list:
     return out
 
 
-def _roll_step(fixtures: list, now: datetime) -> dict | None:
+def _roll_step(fixtures: list, now: datetime, exclude: set | None = None) -> dict | None:
     """Today's rollover step: the single or double (SportyBet prices) with the HIGHEST AI chance of winning,
     paying 1.50-1.75, games kicking off today, no suspicious prices, no avoided leagues or markets."""
     ts = now.timestamp()
     today = now.astimezone(WAT).date().isoformat()
-    cands = _roll_cands(fixtures, ts, today)
-    if not cands:                       # late at night: use tomorrow's games
-        cands = _roll_cands(fixtures, ts, datetime.fromtimestamp(ts + 86400, WAT).date().isoformat())
+    exclude = exclude or set()
+    cands = [c for c in _roll_cands(fixtures, ts, today) if c["fixture_id"] not in exclude]
+    if len(cands) < 6:                  # late at night: use tomorrow's games
+        cands += [c for c in _roll_cands(fixtures, ts, datetime.fromtimestamp(ts + 86400, WAT).date().isoformat())
+                  if c["fixture_id"] not in exclude]
     best = None
     for c in cands:                                           # singles
         if ROLL_LO <= c["odds"] <= ROLL_HI and (best is None or c["prob"] > best["prob"]):
@@ -667,74 +669,101 @@ def _roll_step(fixtures: list, now: datetime) -> dict | None:
     return best
 
 
+ROLL_CHAIN_STAKE, ROLL_CHAINS, ROLL_SPLIT, ROLL_MIN = 1_000, 10, 3, 100
+
+
+def _roll_slate(fixtures: list, now: datetime) -> list:
+    """3 separate ~2-odds tickets, each the safest available, with no game used twice."""
+    slate, used = [], set()
+    for _ in range(ROLL_SPLIT):
+        t = _roll_step(fixtures, now, used)
+        if not t:
+            break
+        slate.append(t)
+        used |= {l["fixture_id"] for l in t["legs"]}
+    return slate
+
+
+def _settle_ticket(t: dict, history: dict) -> None:
+    states = []
+    for l in t["legs"]:
+        r = history.get(l["fixture_id"]) or {}
+        if r.get("status") == "void":
+            l["state"] = "void"
+        elif r.get("status") == "resolved" and str(r.get("goals_h", "")).strip() != "":
+            h, a = int(r["goals_h"]), int(r["goals_a"])
+            l["score"], l["state"] = f"{h}-{a}", ("won" if MARKETS[l["market"]][2](h, a) else "lost")
+        else:
+            l["state"] = "pending"
+        states.append(l["state"])
+    if "lost" in states:
+        t["status"] = "lost"
+    elif all(x in ("won", "void") for x in states):
+        t["status"] = "won"
+        t["paid"] = round(math.prod(l["odds"] for l in t["legs"] if l["state"] == "won"), 2)
+    else:
+        t["status"] = "pending"
+
+
 def rollover_update(fixtures: list, history: dict, now: datetime) -> dict:
-    """A 10-day rollover from 10,000 to 1,000,000: one step a day, all winnings staked on the next step.
-    Steps are settled from real results; a lost step ends the run and a fresh run starts the next day."""
+    """10-day plan: 10,000 split into ten 1,000 rollovers, one started each day. Every step of every rollover is
+    spread across 3 separate very safe ~2-odds tickets (stake split in three); whatever the winning tickets return
+    rolls into the next step, until the rollover reaches 1,000,000 or runs out."""
     st = read_json(ROLL_FILE, {}) or {}
     today = now.astimezone(WAT).date().isoformat()
-    if not st.get("runs"):
-        st = {"runs": [{"started": today, "steps": [], "status": "running"}]}
-    run = st["runs"][-1]
+    if not st.get("chains"):
+        st = {"plan_start": today, "chains": []}
+    chains = st["chains"]
     # settle steps
-    for step in run["steps"]:
-        if step["status"] != "pending":
+    for c in chains:
+        for step in c["steps"]:
+            if step["status"] != "pending":
+                continue
+            for t in step["tickets"]:
+                _settle_ticket(t, history)
+            if all(t["status"] != "pending" for t in step["tickets"]):
+                step["amount_out"] = round(sum(t["stake"] * t.get("paid", 0) for t in step["tickets"] if t["status"] == "won")
+                                           + sum(t["stake"] for t in step["tickets"] if t["status"] == "void"))
+                step["status"] = "settled"
+                c["amount"] = step["amount_out"]
+                if c["amount"] >= ROLL_TARGET:
+                    c["status"] = "target reached"
+                elif c["amount"] < ROLL_MIN:
+                    c["status"] = "ended"
+    # one new 1,000 rollover each day, and a lost rollover is replaced straight away by a fresh 1,000 one,
+    # until all ten 1,000 stakes (the 10,000) have been used
+    def start():
+        chains.append({"n": len(chains) + 1, "started": today, "amount": ROLL_CHAIN_STAKE, "status": "running", "steps": []})
+    if len(chains) < ROLL_CHAINS and not any(c["started"] == today and not c.get("replacement") for c in chains):
+        start()
+    for c in list(chains):
+        if c["status"] == "ended" and not c.get("replaced") and len(chains) < ROLL_CHAINS:
+            c["replaced"] = True
+            start()
+            chains[-1]["replacement"] = c["n"]
+    # new steps for rollovers waiting for one (all share the current safest slate)
+    slate = None
+    for c in chains:
+        if c["status"] != "running" or any(sp["status"] == "pending" for sp in c["steps"]):
             continue
-        states = []
-        for l in step["legs"]:
-            r = history.get(l["fixture_id"]) or {}
-            if r.get("status") == "void":
-                l["state"] = "void"
-            elif r.get("status") == "resolved" and str(r.get("goals_h", "")).strip() != "":
-                h, a = int(r["goals_h"]), int(r["goals_a"])
-                l["score"], l["state"] = f"{h}-{a}", ("won" if MARKETS[l["market"]][2](h, a) else "lost")
-            else:
-                l["state"] = "pending"
-            states.append(l["state"])
-        if "lost" in states:
-            step["status"] = "lost"
-        elif all(x in ("won", "void") for x in states):
-            step["status"] = "won"
-            step["paid"] = round(math.prod(l["odds"] for l in step["legs"] if l["state"] == "won"), 2)
-    stake = ROLL_START
-    for step in run["steps"]:
-        if step["status"] == "won":
-            stake = round(stake * step.get("paid", step["odds"]))
-    if any(sp["status"] == "lost" for sp in run["steps"]):
-        run["status"] = "lost"
-    elif stake >= ROLL_TARGET:
-        run["status"] = "completed"
-
-    run["bankroll"] = stake
-    # a finished run -> start a new one from tomorrow (or today if nothing is pending)
-    if run["status"] != "running" and run["steps"]:
-        st["runs"].append({"started": today, "steps": [], "status": "running", "bankroll": ROLL_START})
-        run = st["runs"][-1]
-        stake = ROLL_START
-    # today's step (one per day, only once yesterday's step is settled)
-    # next step as soon as the previous one is settled (several steps a day when games allow), no day limit
-    if run["status"] == "running" and not any(sp["status"] == "pending" for sp in run["steps"]):
-        step = _roll_step(fixtures, now)
-        if step:
-            step.update({"day": len(run["steps"]) + 1, "day_date": today, "stake": stake, "status": "pending",
-                         "returns": round(stake * step["odds"])})
-            run["steps"].append(step)
-    st["runs"] = st["runs"][-12:]
+        if slate is None:
+            slate = _roll_slate(fixtures, now)
+        if len(slate) < ROLL_SPLIT:
+            break
+        stake_each = round(c["amount"] / ROLL_SPLIT, 2)
+        c["steps"].append({"n": len(c["steps"]) + 1, "date": today, "amount_in": c["amount"], "status": "pending",
+                           "tickets": [dict(json.loads(json.dumps(t)), stake=stake_each, status="pending") for t in slate]})
     write_json(ROLL_FILE, st)
-    # honest chance of finishing from here: today's step x typical step chance for the days left
-    won_days = len([sp for sp in run["steps"] if sp["status"] == "won"])
-    cur = next((sp for sp in run["steps"] if sp["status"] == "pending"), None)
-    typical = 0.50                      # a ~2-odds step usually has about a 50 % chance
-    # wins still needed at ~2.0 odds to reach the target from the current amount
-    import math as _m
-    need = max(0, _m.ceil(_m.log(ROLL_TARGET / max(1, run.get("bankroll", ROLL_START))) / _m.log(2.0)))
-    left = max(0, need - (1 if cur else 0))
-    p_finish = (cur["prob"] if cur else 1.0) * typical ** max(0, left) if run["status"] == "running" else None
-    hist = [{"started": r["started"], "status": r["status"], "days_won": len([x for x in r["steps"] if x["status"] == "won"]),
-             "bankroll": r.get("bankroll", ROLL_START)} for r in st["runs"][:-1]][-8:]
-    out = {"target": ROLL_TARGET, "start": ROLL_START, "days": ROLL_DAYS, "run": run, "won_days": won_days, "wins_needed": need,
-           "p_finish": round(p_finish, 4) if p_finish is not None else None, "past_runs": hist}
+    running = [c for c in chains if c["status"] == "running"]
+    out = {"plan_start": st["plan_start"], "target": ROLL_TARGET, "chain_stake": ROLL_CHAIN_STAKE, "chains_total": ROLL_CHAINS,
+           "split": ROLL_SPLIT, "started": len(chains), "running": len(running),
+           "reached": sum(1 for c in chains if c["status"] == "target reached"),
+           "ended": sum(1 for c in chains if c["status"] == "ended"),
+           "staked": ROLL_CHAIN_STAKE * len(chains), "value_now": round(sum(c["amount"] for c in running)),
+           "best": max((c["amount"] for c in chains), default=0), "chains": chains}
     write_json(DEPLOY / "rollover.json", out)
     return out
+
 
 WEEKLY_FILE = DATA / "weekly_report.json"
 
