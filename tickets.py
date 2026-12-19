@@ -703,17 +703,16 @@ def rollover_update(fixtures: list, history: dict, now: datetime) -> dict:
         run["status"] = "lost"
     elif stake >= ROLL_TARGET:
         run["status"] = "completed"
-    elif len(run["steps"]) >= ROLL_DAYS and all(sp["status"] == "won" for sp in run["steps"]):
-        run["status"] = "completed"
+
     run["bankroll"] = stake
     # a finished run -> start a new one from tomorrow (or today if nothing is pending)
-    if run["status"] != "running" and run["steps"] and run["steps"][-1]["day_date"] < today:
+    if run["status"] != "running" and run["steps"]:
         st["runs"].append({"started": today, "steps": [], "status": "running", "bankroll": ROLL_START})
         run = st["runs"][-1]
         stake = ROLL_START
     # today's step (one per day, only once yesterday's step is settled)
-    if run["status"] == "running" and not any(sp["day_date"] == today for sp in run["steps"]) \
-            and not any(sp["status"] == "pending" for sp in run["steps"]):
+    # next step as soon as the previous one is settled (several steps a day when games allow), no day limit
+    if run["status"] == "running" and not any(sp["status"] == "pending" for sp in run["steps"]):
         step = _roll_step(fixtures, now)
         if step:
             step.update({"day": len(run["steps"]) + 1, "day_date": today, "stake": stake, "status": "pending",
