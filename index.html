@@ -192,6 +192,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 14px 30p
     <button class="tab" data-v="matches" aria-selected="true">Matches</button>
     <button class="tab" data-v="picks" aria-selected="false">★ Today's Picks</button>
     <button class="tab" data-v="tickets" aria-selected="false">Tickets</button>
+    <button class="tab" data-v="roll" aria-selected="false">↻ Rollover</button>
     <button class="tab" data-v="live" aria-selected="false">● Live</button>
     <button class="tab" data-v="check" aria-selected="false">Check my ticket</button>
     <button class="tab" data-v="track" aria-selected="false">Track Record</button>
@@ -214,6 +215,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:16px 14px 30p
     </div>
     <div id="tkList"></div>
   </section>
+  <section class="vw" id="v-roll"></section>
   <section class="vw" id="v-live"><div id="liveList"><div class="empty">Loading live matches…</div></div></section>
   <section class="vw" id="v-check">
     <div class="ck">
@@ -291,11 +293,12 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     Promise.all([get("odds.json"), get("analysis.json").catch(function () { return {}; }), get("model_stats.json").catch(function () { return {}; }),
                  get("tickets.json").catch(function () { return {}; }), get("track_record.json").catch(function () { return {}; }),
                  get("ticket_results.json").catch(function () { return {}; }),
-                 get("name_check.json").catch(function () { return {}; })])
+                 get("name_check.json").catch(function () { return {}; }),
+                 get("rollover.json").catch(function () { return {}; })])
       .then(function (r) {
         D.meta = r[0].meta || {}; D.insights = (r[1] && r[1].insights) || {}; D.stats = r[2] || {};
-        D.tix = r[3] || {}; D.track = r[4] || {}; D.res = r[5] || {}; D.names = r[6] || {};
-        picksView(); ticketsView(); trackView();
+        D.tix = r[3] || {}; D.track = r[4] || {}; D.res = r[5] || {}; D.names = r[6] || {}; D.roll = r[7] || {};
+        picksView(); ticketsView(); trackView(); rollView();
         var now = Date.now() / 1000;
         D.fixtures = (r[0].fixtures || []).filter(function (f) { return f.kickoff > now; });
         header(); days(); leagues(); render();
@@ -513,7 +516,7 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
     var b = e.target.closest(".tab"); if (!b) return;
     var v = b.getAttribute("data-v");
     Array.prototype.forEach.call(this.children, function (t) { t.setAttribute("aria-selected", t === b); });
-    ["matches", "picks", "tickets", "live", "check", "track", "ask"].forEach(function (k) { $("v-" + k).classList.toggle("on", k === v); });
+    ["matches", "picks", "tickets", "roll", "live", "check", "track", "ask"].forEach(function (k) { $("v-" + k).classList.toggle("on", k === v); });
   });
   var MK = { "1": "Home win", x: "Draw", "2": "Away win" };
 
@@ -688,6 +691,36 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
         return "<tr><td>" + esc(p.date) + '</td><td style="text-align:left">' + esc(p.match) + "</td><td>" + esc(p.score) + '</td><td class="' + (p.correct ? "gd" : "bd2") + '">' + p.pick + " (" + pct(p.prob) + ')</td><td class="' + (p.o25_hit ? "gd" : "bd2") + '">' + pct(p.o25_prob) + '</td><td class="' + (p.gg_hit ? "gd" : "bd2") + '">' + pct(p.gg_prob) + "</td></tr>";
       }).join("") + "</table></div></div>";
     $("v-track").innerHTML = h;
+  }
+
+  // ---------- Rollover ----------
+  function naira(v) { return "₦" + Math.round(v || 0).toLocaleString("en-NG"); }
+  function rollView() {
+    var R = D.roll || {}, run = R.run;
+    if (!run) { $("v-roll").innerHTML = '<div class="empty">The rollover starts with the next hourly update.</div>'; return; }
+    var steps = run.steps || [], cur = steps.filter(function (x) { return x.status === "pending"; })[0];
+    var h = '<div class="card"><div class="meta">Rollover challenge · started ' + esc(run.started) + "</div>" +
+      '<div class="teams" style="margin:4px 0">' + naira(R.start) + " → " + naira(R.target) + "</div>" +
+      '<div class="stbox"><div><b>' + naira(run.bankroll) + "</b>current amount</div><div><b>" + (R.won_days || 0) + "</b>steps won</div>" +
+      "<div><b>" + (R.wins_needed != null ? R.wins_needed : "–") + "</b>more wins needed</div>" +
+      "<div><b>" + (R.p_finish != null ? pct(R.p_finish, 1) : "–") + "</b>honest chance of reaching the target from here</div></div>" +
+      '<p class="sum">Each day the AI searches every SportyBet game and market for the ~2.00-odds ticket (1, 2 or 3 games) with the highest chance of winning, skipping suspicious prices and weak leagues. All winnings go on the next day\'s step. One lost step ends the run and a new run starts the next day. ' +
+      "Run status: <b>" + (run.status === "running" ? "running" : run.status === "lost" ? "lost" : "target reached") + "</b>.</p></div>";
+    if (cur) {
+      h += '<h2 class="day">Today\'s step · day ' + cur.day + "</h2>" + ticketCard({ legs: cur.legs.map(function (l) { return Object.assign({ state: l.state || "pending" }, l); }),
+        total_odds: cur.odds, win_prob: cur.prob, status: "pending", rank: "", first_shown: cur.day_date, first_kickoff_wat: cur.legs.map(function (l) { return l.kickoff_wat; }).sort()[0] }, 0, true)
+        .replace("<b>Ticket </b>", "<b>Stake " + naira(cur.stake) + " → returns " + naira(cur.returns) + "</b>");
+    } else if (run.status === "running") h += '<div class="empty">Today\'s step appears once yesterday\'s step is settled (results arrive 2–3 hours after the last game).</div>';
+    var done = steps.filter(function (x) { return x.status !== "pending"; });
+    if (done.length) h += '<h2 class="day">Steps so far</h2>' + done.map(function (x) {
+      return '<div class="leg"><div><div class="m">' + (x.status === "won" ? '<span class="st won">✓</span>' : '<span class="st lost">✗</span>') + " Day " + x.day + " · " + esc(x.day_date) +
+        '</div><div class="meta">' + x.legs.map(function (l) { return esc(l.match) + " – " + esc(l.label) + (l.score ? " (FT " + esc(l.score) + ")" : ""); }).join("<br>") +
+        '</div></div><div class="meta">' + pct(x.prob) + '</div><div class="o">' + odd(x.odds) + "</div></div>";
+    }).join("");
+    if ((R.past_runs || []).length) h += '<h2 class="day">Earlier runs</h2><div class="card">' + R.past_runs.map(function (p) {
+      return '<div class="meta">' + esc(p.started) + " · " + (p.status === "completed" ? "target reached ✓" : "ended after " + p.days_won + " winning step" + (p.days_won === 1 ? "" : "s")) + " · reached " + naira(p.bankroll) + "</div>";
+    }).join("") + "</div>";
+    $("v-roll").innerHTML = h;
   }
 
   // ---------- Live ----------

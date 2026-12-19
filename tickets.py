@@ -608,6 +608,135 @@ def ai_briefing(picks: list, tickets: dict, movers: list, stats: dict, claude_fn
 
 
 LEAGUES: dict = {}
+ROLL_FILE = DATA / "rollover.json"
+ROLL_START, ROLL_TARGET, ROLL_DAYS = 10_000, 1_000_000, 10
+ROLL_LO, ROLL_HI = 1.85, 2.30          # each day's step is a ~2-odds ticket (7 wins in a row reach the target)
+
+
+def _roll_cands(fixtures: list, ts: float, day: str) -> list:
+    """Every SportyBet selection on that day with a fair-or-better price (all markets, filters applied)."""
+    out, blocked = [], blocked_markets()
+    for f in fixtures:
+        m, bk = f.get("model"), f["books"].get("sportybet")
+        if not m or not bk or f["kickoff_wat"][:10] != day or f["kickoff"] < ts + 30 * 60 or LEAGUES.get(f.get("league")) == "avoid":
+            continue
+        for mk, (label, pf, _) in MARKETS.items():
+            o = book_odds(bk, mk)
+            p = pf(m) if o else None
+            if mk in blocked or not o or p is None or p < 0.55 or o < 1.1 or p * o - 1 < -0.06 or suspicious(f, mk, o, p):
+                continue
+            out.append({"fixture_id": f["id"], "match": f"{f['home']} vs {f['away']}", "league": f["league"],
+                        "kickoff": f["kickoff"], "kickoff_wat": f["kickoff_wat"], "market": mk, "label": label,
+                        "odds": o, "prob": round(p, 4)})
+    return out
+
+
+def _roll_step(fixtures: list, now: datetime) -> dict | None:
+    """Today's rollover step: the single or double (SportyBet prices) with the HIGHEST AI chance of winning,
+    paying 1.50-1.75, games kicking off today, no suspicious prices, no avoided leagues or markets."""
+    ts = now.timestamp()
+    today = now.astimezone(WAT).date().isoformat()
+    cands = _roll_cands(fixtures, ts, today)
+    if not cands:                       # late at night: use tomorrow's games
+        cands = _roll_cands(fixtures, ts, datetime.fromtimestamp(ts + 86400, WAT).date().isoformat())
+    best = None
+    for c in cands:                                           # singles
+        if ROLL_LO <= c["odds"] <= ROLL_HI and (best is None or c["prob"] > best["prob"]):
+            best = {"legs": [c], "odds": c["odds"], "prob": c["prob"]}
+    strong = sorted([c for c in cands if c["prob"] >= 0.68], key=lambda c: -c["prob"])[:45]
+    for i, a in enumerate(strong):                            # doubles and trebles of very likely games
+        for j in range(i + 1, len(strong)):
+            b = strong[j]
+            if b["fixture_id"] == a["fixture_id"]:
+                continue
+            o, p = a["odds"] * b["odds"], a["prob"] * b["prob"]
+            if ROLL_LO <= o <= ROLL_HI and (best is None or p > best["prob"] + 0.01):
+                best = {"legs": [a, b], "odds": round(o, 2), "prob": p}
+            if o >= ROLL_HI:
+                continue
+            for c in strong[j + 1:]:
+                if c["fixture_id"] in (a["fixture_id"], b["fixture_id"]):
+                    continue
+                o3, p3 = o * c["odds"], p * c["prob"]
+                if ROLL_LO <= o3 <= ROLL_HI and (best is None or p3 > best["prob"] + 0.01):
+                    best = {"legs": [a, b, c], "odds": round(o3, 2), "prob": p3}
+    if best:
+        best["legs"] = [{k: l.get(k) for k in ("fixture_id", "match", "league", "kickoff", "kickoff_wat", "market", "label", "odds", "prob")}
+                        for l in best["legs"]]
+        best["odds"], best["prob"] = round(best["odds"], 2), round(best["prob"], 4)
+    return best
+
+
+def rollover_update(fixtures: list, history: dict, now: datetime) -> dict:
+    """A 10-day rollover from 10,000 to 1,000,000: one step a day, all winnings staked on the next step.
+    Steps are settled from real results; a lost step ends the run and a fresh run starts the next day."""
+    st = read_json(ROLL_FILE, {}) or {}
+    today = now.astimezone(WAT).date().isoformat()
+    if not st.get("runs"):
+        st = {"runs": [{"started": today, "steps": [], "status": "running"}]}
+    run = st["runs"][-1]
+    # settle steps
+    for step in run["steps"]:
+        if step["status"] != "pending":
+            continue
+        states = []
+        for l in step["legs"]:
+            r = history.get(l["fixture_id"]) or {}
+            if r.get("status") == "void":
+                l["state"] = "void"
+            elif r.get("status") == "resolved" and str(r.get("goals_h", "")).strip() != "":
+                h, a = int(r["goals_h"]), int(r["goals_a"])
+                l["score"], l["state"] = f"{h}-{a}", ("won" if MARKETS[l["market"]][2](h, a) else "lost")
+            else:
+                l["state"] = "pending"
+            states.append(l["state"])
+        if "lost" in states:
+            step["status"] = "lost"
+        elif all(x in ("won", "void") for x in states):
+            step["status"] = "won"
+            step["paid"] = round(math.prod(l["odds"] for l in step["legs"] if l["state"] == "won"), 2)
+    stake = ROLL_START
+    for step in run["steps"]:
+        if step["status"] == "won":
+            stake = round(stake * step.get("paid", step["odds"]))
+    if any(sp["status"] == "lost" for sp in run["steps"]):
+        run["status"] = "lost"
+    elif stake >= ROLL_TARGET:
+        run["status"] = "completed"
+    elif len(run["steps"]) >= ROLL_DAYS and all(sp["status"] == "won" for sp in run["steps"]):
+        run["status"] = "completed"
+    run["bankroll"] = stake
+    # a finished run -> start a new one from tomorrow (or today if nothing is pending)
+    if run["status"] != "running" and run["steps"] and run["steps"][-1]["day_date"] < today:
+        st["runs"].append({"started": today, "steps": [], "status": "running", "bankroll": ROLL_START})
+        run = st["runs"][-1]
+        stake = ROLL_START
+    # today's step (one per day, only once yesterday's step is settled)
+    if run["status"] == "running" and not any(sp["day_date"] == today for sp in run["steps"]) \
+            and not any(sp["status"] == "pending" for sp in run["steps"]):
+        step = _roll_step(fixtures, now)
+        if step:
+            step.update({"day": len(run["steps"]) + 1, "day_date": today, "stake": stake, "status": "pending",
+                         "returns": round(stake * step["odds"])})
+            run["steps"].append(step)
+    st["runs"] = st["runs"][-12:]
+    write_json(ROLL_FILE, st)
+    # honest chance of finishing from here: today's step x typical step chance for the days left
+    won_days = len([sp for sp in run["steps"] if sp["status"] == "won"])
+    cur = next((sp for sp in run["steps"] if sp["status"] == "pending"), None)
+    typical = 0.50                      # a ~2-odds step usually has about a 50 % chance
+    # wins still needed at ~2.0 odds to reach the target from the current amount
+    import math as _m
+    need = max(0, _m.ceil(_m.log(ROLL_TARGET / max(1, run.get("bankroll", ROLL_START))) / _m.log(2.0)))
+    left = max(0, need - (1 if cur else 0))
+    p_finish = (cur["prob"] if cur else 1.0) * typical ** max(0, left) if run["status"] == "running" else None
+    hist = [{"started": r["started"], "status": r["status"], "days_won": len([x for x in r["steps"] if x["status"] == "won"]),
+             "bankroll": r.get("bankroll", ROLL_START)} for r in st["runs"][:-1]][-8:]
+    out = {"target": ROLL_TARGET, "start": ROLL_START, "days": ROLL_DAYS, "run": run, "won_days": won_days, "wins_needed": need,
+           "p_finish": round(p_finish, 4) if p_finish is not None else None, "past_runs": hist}
+    write_json(DEPLOY / "rollover.json", out)
+    return out
+
 WEEKLY_FILE = DATA / "weekly_report.json"
 
 
@@ -705,6 +834,10 @@ def build_all(fixtures: list, history: dict, stats: dict, now: datetime, claude_
                                  for r in perf["recent"][:40]]
     except Exception as exc:
         log.warning("Pick performance failed: %s", exc)
+    try:
+        rollover_update(fixtures, history, now)
+    except Exception as exc:
+        log.warning("Rollover failed: %s", exc)
     try:
         track["weekly"] = weekly_report(now, stats, writer_fn)
     except Exception as exc:
