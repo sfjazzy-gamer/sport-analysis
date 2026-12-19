@@ -1,0 +1,8 @@
+name: probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y whois dnsutils >/dev/null 2>&1; bash tools/site_probe.sh
