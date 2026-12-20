@@ -641,27 +641,31 @@ def _roll_step(fixtures: list, now: datetime, exclude: set | None = None) -> dic
     if len(cands) < 6:                  # late at night: use tomorrow's games
         cands += [c for c in _roll_cands(fixtures, ts, datetime.fromtimestamp(ts + 86400, WAT).date().isoformat())
                   if c["fixture_id"] not in exclude]
+    # search 1-4 games (one selection per match) paying 1.85-2.30 with the HIGHEST combined chance.
+    # Selections are ranked by how little chance they cost per unit of odds (log p / log odds), so the search
+    # combines e.g. three 80 % games at ~1.25 instead of stopping at near-certain 1.05 picks that can never reach 2.00.
+    pool = [c for c in cands if 1.15 <= c["odds"] <= ROLL_HI and c["prob"] >= 0.5]
+    pool.sort(key=lambda c: math.log(c["prob"]) / math.log(c["odds"]), reverse=True)
+    pool = pool[:80]
     best = None
-    for c in cands:                                           # singles
-        if ROLL_LO <= c["odds"] <= ROLL_HI and (best is None or c["prob"] > best["prob"]):
-            best = {"legs": [c], "odds": c["odds"], "prob": c["prob"]}
-    strong = sorted([c for c in cands if c["prob"] >= 0.68], key=lambda c: -c["prob"])[:45]
-    for i, a in enumerate(strong):                            # doubles and trebles of very likely games
-        for j in range(i + 1, len(strong)):
-            b = strong[j]
-            if b["fixture_id"] == a["fixture_id"]:
-                continue
-            o, p = a["odds"] * b["odds"], a["prob"] * b["prob"]
-            if ROLL_LO <= o <= ROLL_HI and (best is None or p > best["prob"] + 0.01):
-                best = {"legs": [a, b], "odds": round(o, 2), "prob": p}
-            if o >= ROLL_HI:
-                continue
-            for c in strong[j + 1:]:
-                if c["fixture_id"] in (a["fixture_id"], b["fixture_id"]):
+    beam = [((), 1.0, 1.0, frozenset())]
+    for _depth in range(4):
+        nxt = []
+        for legs, o, p, used in beam:
+            for c in pool:
+                if c["fixture_id"] in used or o * c["odds"] > ROLL_HI:
                     continue
-                o3, p3 = o * c["odds"], p * c["prob"]
-                if ROLL_LO <= o3 <= ROLL_HI and (best is None or p3 > best["prob"] + 0.01):
-                    best = {"legs": [a, b, c], "odds": round(o3, 2), "prob": p3}
+                o2, p2 = o * c["odds"], p * c["prob"]
+                cand = (legs + (c,), o2, p2, used | {c["fixture_id"]})
+                if o2 >= ROLL_LO:
+                    if best is None or p2 > best["prob"]:
+                        best = {"legs": list(cand[0]), "odds": round(o2, 2), "prob": p2}
+                else:
+                    nxt.append(cand)
+        nxt.sort(key=lambda x: math.log(x[2]) / max(1e-9, math.log(x[1])) if x[1] > 1 else 0, reverse=True)
+        beam = nxt[:150]
+        if not beam:
+            break
     if best:
         best["legs"] = [{k: l.get(k) for k in ("fixture_id", "match", "league", "kickoff", "kickoff_wat", "market", "label", "odds", "prob")}
                         for l in best["legs"]]

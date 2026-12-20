@@ -695,7 +695,18 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
 
   // ---------- Rollover ----------
   function naira(v) { return "₦" + Math.round(v || 0).toLocaleString("en-NG"); }
-  var RO = { open: null };
+  var RO = { open: {} };
+  function roTickets(tks, showLive) {
+    return tks.map(function (t, i) {
+      return '<div class="sec"><div class="sec-t">Ticket ' + (i + 1) + " · odds " + odd(t.odds) + " · AI chance " + pct(t.prob) + " · stake " + naira(t.stake) + " → " + naira(t.stake * t.odds) +
+        (t.status === "won" ? ' · <b class="gd">WON ✓</b>' : t.status === "lost" ? ' · <b class="bd2">LOST ✗</b>' : t.status === "void" ? " · VOID" : "") + "</div>" +
+        t.legs.map(function (l) {
+          var lm = showLive && D.liveById ? D.liveById[l.fixture_id] : null, stt = STATE[l.state || "pending"] || STATE.pending;
+          return '<div class="meta"><span class="st ' + (l.state || "pending") + '">' + stt[0] + "</span> " + esc((l.kickoff_wat || "").slice(5)) + " · " + esc(l.match) +
+            " – <b>" + esc(l.label) + "</b> @ " + odd(l.odds) + " (" + pct(l.prob) + ")" + (l.score ? " · FT " + esc(l.score) : lm ? " · LIVE " + lm.hg + "-" + lm.ag : "") + "</div>";
+        }).join("") + "</div>";
+    }).join("");
+  }
   function rollView() {
     var R = D.roll || {}, chains = R.chains || [];
     if (!chains.length) { $("v-roll").innerHTML = '<div class="empty">The rollover plan starts with the next hourly update.</div>'; return; }
@@ -708,33 +719,27 @@ For personal analysis only · 18+ · Bet responsibly.</footer>
       "Honest odds: roughly 1 in 900 for each rollover, about 1% that at least one of the ten reaches the target.</p></div>";
     h += chains.slice().reverse().map(function (c) {
       var cur = (c.steps || []).filter(function (x) { return x.status === "pending"; })[0];
-      var open = RO.open === c.n || (RO.open === null && cur && c === chains[chains.length - 1]);
+      var open = RO.open[c.n] !== undefined ? RO.open[c.n] : c.status === "running";
       var badge = c.status === "running" ? '<span class="pill amber">RUNNING</span>' : c.status === "ended" ? '<span class="pill red">ENDED</span>' : '<span class="pill green">TARGET ✓</span>';
       var x = '<article class="tk"><div class="hd"><div><b>Rollover ' + c.n + "</b> · started " + esc(c.started) + (c.replacement ? " (replaces " + c.replacement + ")" : "") + " · step " + (c.steps || []).length + "</div><div>" + badge +
         '<span class="pill">Now ' + naira(c.amount) + "</span></div></div>";
-      if (cur) {
-        x += '<div class="meta">Current step ' + cur.n + ": " + naira(cur.amount_in) + " split into 3 × " + naira(cur.tickets[0].stake) + "</div>";
-        if (open) x += cur.tickets.map(function (t, i) {
-          return '<div class="sec"><div class="sec-t">Ticket ' + (i + 1) + " · odds " + odd(t.odds) + " · AI chance " + pct(t.prob) + " · stake " + naira(t.stake) + " → " + naira(t.stake * t.odds) +
-            (t.status !== "pending" ? " · " + (t.status === "won" ? '<b class="gd">WON</b>' : '<b class="bd2">LOST</b>') : "") + "</div>" +
-            t.legs.map(function (l) {
-              var lm = D.liveById ? D.liveById[l.fixture_id] : null, stt = STATE[l.state || "pending"] || STATE.pending;
-              return '<div class="meta">' + '<span class="st ' + (l.state || "pending") + '">' + stt[0] + "</span> " + esc(l.kickoff_wat.slice(5)) + " · " + esc(l.match) + " – <b>" + esc(l.label) + "</b> @ " + odd(l.odds) +
-                (l.score ? " · FT " + esc(l.score) : lm ? " · LIVE " + lm.hg + "-" + lm.ag : "") + "</div>";
-            }).join("") + "</div>";
-        }).join("");
-        else x += '<button class="drawer-btn" data-ro="' + c.n + '" style="margin-top:6px">Show the 3 tickets ▾</button>';
-      }
-      var done = (c.steps || []).filter(function (x2) { return x2.status === "settled"; });
-      if (done.length) x += '<div class="meta" style="margin-top:6px">' + done.map(function (sp) {
+      if (cur) x += '<div class="meta"><b>Current step ' + cur.n + ":</b> " + naira(cur.amount_in) + " split into 3 × " + naira(cur.tickets[0].stake) + "</div>" + (open ? roTickets(cur.tickets, true) : "");
+      else if (c.status === "running") x += '<div class="meta">Next step: the AI is choosing 3 new safe tickets – they appear with the next hourly update.</div>';
+      var done = (c.steps || []).filter(function (x2) { return x2.status === "settled"; }).reverse();
+      done.forEach(function (sp) {
         var w = sp.tickets.filter(function (t) { return t.status === "won"; }).length;
-        return "Step " + sp.n + " (" + esc(sp.date) + "): " + w + "/3 tickets won · " + naira(sp.amount_in) + " → " + naira(sp.amount_out);
-      }).join("<br>") + "</div>";
+        x += '<div class="meta" style="margin-top:8px"><b>Step ' + sp.n + "</b> (" + esc(sp.date) + "): " + w + "/3 tickets won · " + naira(sp.amount_in) + " → " + naira(sp.amount_out) + "</div>" +
+          (open ? roTickets(sp.tickets, false) : "");
+      });
+      x += '<button class="drawer-btn" data-ro="' + c.n + '" style="margin-top:8px">' + (open ? "Hide the games ▴" : "Show the games ▾") + "</button>";
       return x + "</article>";
     }).join("");
     $("v-roll").innerHTML = h;
   }
-  $("v-roll").addEventListener("click", function (e) { var b = e.target.closest("[data-ro]"); if (!b) return; RO.open = +b.getAttribute("data-ro"); rollView(); });
+  $("v-roll").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-ro]"); if (!b) return; var n = +b.getAttribute("data-ro"), c = (D.roll.chains || []).filter(function (x) { return x.n === n; })[0];
+    var cur = RO.open[n] !== undefined ? RO.open[n] : (c && c.status === "running"); RO.open[n] = !cur; rollView();
+  });
 
   // ---------- Live ----------
   D.live = null; var liveTimer = null;
