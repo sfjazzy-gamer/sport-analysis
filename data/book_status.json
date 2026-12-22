@@ -1,23 +1,23 @@
 {
  "sportybet": {
   "name": "SportyBet",
-  "last_attempt": "2026-12-22 06:37 WAT",
+  "last_attempt": "2026-12-22 07:38 WAT",
   "status": "ok",
   "message": "",
-  "last_success": "2026-12-22 06:37 WAT",
-  "total": 143,
-  "new": 0,
-  "dropping": 48
+  "last_success": "2026-12-22 07:38 WAT",
+  "total": 149,
+  "new": 6,
+  "dropping": 53
  },
  "bet9ja": {
   "name": "Bet9ja",
-  "last_attempt": "2026-12-22 06:37 WAT",
+  "last_attempt": "2026-12-22 07:38 WAT",
   "status": "error",
   "message": "Bet9ja refuses GitHub's servers and no recent feed from your hosting was found"
  },
  "betking": {
   "name": "BetKing",
-  "last_attempt": "2026-12-22 06:37 WAT",
+  "last_attempt": "2026-12-22 07:38 WAT",
   "status": "error",
   "message": "only 12 matches in the window - previous data kept",
   "last_success": "2026-12-21 19:27 WAT",
@@ -27,7 +27,7 @@
  },
  "betano": {
   "name": "Betano",
-  "last_attempt": "2026-12-22 06:37 WAT",
+  "last_attempt": "2026-12-22 07:38 WAT",
   "status": "error",
   "message": "Betano (experimental): HTTP no answer"
  }
