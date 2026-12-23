@@ -127,7 +127,7 @@
   "online_examples_live": 319,
   "drift_events": [],
   "drift_count": 0,
-  "learned_last_run": 7,
+  "learned_last_run": 0,
   "daily": [
    {
     "date": "2026-12-18",
@@ -3988,5 +3988,5 @@
   "last_learned_at": "2026-12-23 01:25 WAT"
  },
  "online_weight": 0.0,
- "updated_wat": "2026-12-23 01:25 WAT"
+ "updated_wat": "2026-12-23 02:50 WAT"
 }
