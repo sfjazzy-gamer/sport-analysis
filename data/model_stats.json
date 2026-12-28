@@ -1,78 +1,78 @@
 {
  "baseline": {
-  "trained_at": "2026-12-21T04:34+00:00",
-  "training_rows": 80258,
+  "trained_at": "2026-12-28T04:41+00:00",
+  "training_rows": 80344,
   "leagues": 149,
-  "holdout_rows": 9631,
+  "holdout_rows": 9642,
   "holdout": {
    "1x2": {
-    "accuracy": 0.513,
-    "log_loss": 1.004,
-    "brier": 0.6,
+    "accuracy": 0.514,
+    "log_loss": 1.003,
+    "brier": 0.599,
     "market_accuracy": 0.52,
-    "market_brier": 0.592,
-    "model_brier_same_rows": 0.592,
-    "model_accuracy_same_rows": 0.522,
-    "sharp_close_brier": 0.59,
-    "model_brier_vs_sharp_rows": 0.592,
-    "sharp_close_rows": 5316
+    "market_brier": 0.591,
+    "model_brier_same_rows": 0.591,
+    "model_accuracy_same_rows": 0.523,
+    "sharp_close_brier": 0.589,
+    "model_brier_vs_sharp_rows": 0.591,
+    "sharp_close_rows": 5427
    },
    "o25": {
-    "accuracy": 0.585,
+    "accuracy": 0.584,
     "log_loss": 0.67,
     "brier": 0.239,
-    "base_rate": 0.56,
+    "base_rate": 0.562,
     "market_brier": 0.238,
     "model_brier_same_rows": 0.239
    },
    "btts": {
-    "accuracy": 0.567,
+    "accuracy": 0.568,
     "log_loss": 0.679,
     "brier": 0.243,
-    "base_rate": 0.563
+    "base_rate": 0.565
    },
    "ab_test": {
     "v2": {
-     "1x2": 0.601,
+     "1x2": 0.6001,
      "o25": 0.2403,
-     "btts": 0.2449
+     "btts": 0.2442
     },
     "v3_leagues": {
-     "1x2": 0.6011,
-     "o25": 0.2401,
-     "btts": 0.2444
+     "1x2": 0.6004,
+     "o25": 0.2399,
+     "btts": 0.244
     },
     "v4_congestion": {
-     "1x2": 0.6007,
-     "o25": 0.2402,
-     "btts": 0.2444
+     "1x2": 0.5998,
+     "o25": 0.2399,
+     "btts": 0.2442
     },
     "decay365": {
-     "1x2": 0.6025,
-     "o25": 0.2398,
-     "btts": 0.2447
+     "1x2": 0.6017,
+     "o25": 0.2397,
+     "btts": 0.2441
     },
     "decay730": {
-     "1x2": 0.6021,
+     "1x2": 0.6016,
+     "o25": 0.2396,
+     "btts": 0.2443
+    },
+    "params_deeper": {
+     "1x2": 0.6003,
      "o25": 0.2399,
      "btts": 0.2444
     },
-    "params_deeper": {
-     "1x2": 0.6009,
-     "o25": 0.2402,
-     "btts": 0.2444
-    },
     "params_shallow": {
-     "1x2": 0.6015,
-     "o25": 0.2402,
-     "btts": 0.2445
+     "1x2": 0.6009,
+     "o25": 0.2401,
+     "btts": 0.2441
     }
    },
    "feature_set": "v4_congestion",
    "per_market": {
     "1x2": "v4_congestion",
-    "o25": "decay365",
-    "btts": "params_deeper"
+    "o25": "decay730",
+    "btts": "v3_leagues"
    },
    "config": {
     "params": "base",
@@ -80,14 +80,14 @@
     "n_features": 52
    },
    "goal_weights": {
-    "1x2": 0.75,
+    "1x2": 0.5,
     "o25": 0.75,
     "btts": 0.75
    },
    "rho": -0.06,
-   "extra_league_rows": 2526
+   "extra_league_rows": 2411
   },
-  "train_seconds": 208
+  "train_seconds": 191
  },
  "live": {
   "last_50": {
@@ -5184,5 +5184,5 @@
   "last_learned_at": "2026-12-28 01:27 WAT"
  },
  "online_weight": 0.0,
- "updated_wat": "2026-12-28 04:44 WAT"
+ "updated_wat": "2026-12-28 05:41 WAT"
 }
