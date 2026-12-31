@@ -93,41 +93,41 @@
   "last_50": {
    "n": 50,
    "accuracy": 0.46,
-   "market_accuracy": 0.44,
-   "brier_blend": 0.6012,
-   "brier_xgb": 0.6012,
-   "brier_online": 0.637,
-   "brier_market": 0.6046,
-   "brier_o25": 0.227,
-   "brier_btts": 0.2341
+   "market_accuracy": 0.42,
+   "brier_blend": 0.6084,
+   "brier_xgb": 0.6084,
+   "brier_online": 0.6415,
+   "brier_market": 0.6136,
+   "brier_o25": 0.2227,
+   "brier_btts": 0.235
   },
   "last_200": {
    "n": 200,
    "accuracy": 0.49,
-   "market_accuracy": 0.485,
-   "brier_blend": 0.6045,
-   "brier_xgb": 0.6045,
-   "brier_online": 0.6307,
-   "brier_market": 0.6043,
-   "brier_o25": 0.234,
-   "brier_btts": 0.2416
+   "market_accuracy": 0.48,
+   "brier_blend": 0.607,
+   "brier_xgb": 0.607,
+   "brier_online": 0.6334,
+   "brier_market": 0.6075,
+   "brier_o25": 0.2339,
+   "brier_btts": 0.242
   },
   "all_time": {
-   "n": 499,
-   "accuracy": 0.495,
-   "market_accuracy": 0.489,
-   "brier_blend": 0.5973,
-   "brier_xgb": 0.5974,
-   "brier_online": 0.6497,
-   "brier_market": 0.5991,
-   "brier_o25": 0.2363,
-   "brier_btts": 0.2392
+   "n": 500,
+   "accuracy": 0.496,
+   "market_accuracy": 0.488,
+   "brier_blend": 0.5972,
+   "brier_xgb": 0.5973,
+   "brier_online": 0.6495,
+   "brier_market": 0.5993,
+   "brier_o25": 0.236,
+   "brier_btts": 0.2393
   },
-  "online_examples_total": 8499,
-  "online_examples_live": 499,
+  "online_examples_total": 8500,
+  "online_examples_live": 500,
   "drift_events": [],
   "drift_count": 0,
-  "learned_last_run": 0,
+  "learned_last_run": 1,
   "daily": [
    {
     "date": "2026-12-18",
@@ -188,6 +188,11 @@
     "date": "2026-12-30",
     "n": 16,
     "accuracy": 0.562
+   },
+   {
+    "date": "2026-12-31",
+    "n": 1,
+    "accuracy": 1.0
    }
   ],
   "records": [
@@ -6178,10 +6183,22 @@
     "hit_market": 0,
     "brier_o25": 0.24464305205606135,
     "brier_btts": 0.20754513822151913
+   },
+   {
+    "t": 1798682400,
+    "y": 1,
+    "brier_blend": 0.5784927514856246,
+    "brier_xgb": 0.5784927514856246,
+    "brier_online": 0.5627338352914304,
+    "brier_market": 0.6733150907891734,
+    "hit_blend": 1,
+    "hit_market": 0,
+    "brier_o25": 0.1082380222875051,
+    "brier_btts": 0.32242514477606166
    }
   ],
-  "last_learned_at": "2026-12-31 01:27 WAT"
+  "last_learned_at": "2026-12-31 05:42 WAT"
  },
  "online_weight": 0.0,
- "updated_wat": "2026-12-31 04:39 WAT"
+ "updated_wat": "2026-12-31 05:42 WAT"
 }
